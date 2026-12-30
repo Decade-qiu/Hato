@@ -1,0 +1,4 @@
+interface:
+  display_name: "Hato"
+  short_description: "Review code or plans and verify fixes in the same sessions"
+  default_prompt: "Use $hato-skill to run an independent Hato review of the current changes."
