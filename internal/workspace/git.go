@@ -66,7 +66,7 @@ func Repository(ctx context.Context, repo, command string, reuse []string) (stri
 }
 
 func Snapshot(ctx context.Context, src, dst string, opts SnapshotOptions) (string, error) {
-	const plan = "Review the following plan."
+	const plan = "The plan provided below."
 	if src == "" {
 		if err := os.Mkdir(dst, 0700); err != nil {
 			return "", err
@@ -91,7 +91,7 @@ func Snapshot(ctx context.Context, src, dst string, opts SnapshotOptions) (strin
 		if opts.Command == "review-plan" {
 			return plan, nil
 		}
-		return "Review the staged, unstaged and untracked changes in this Git working tree.", nil
+		return "Staged, unstaged, and untracked changes in this Git working tree.", nil
 	}
 
 	ref := opts.Commit
@@ -109,7 +109,7 @@ func Snapshot(ctx context.Context, src, dst string, opts SnapshotOptions) (strin
 		return "", err
 	}
 	if opts.Base == "" {
-		return "Review the changes introduced by commit " + sha + ".", nil
+		return "Changes introduced by commit " + sha + ".", nil
 	}
 	base, err := resolve(ctx, src, opts.Base)
 	if err != nil {
@@ -119,7 +119,7 @@ func Snapshot(ctx context.Context, src, dst string, opts SnapshotOptions) (strin
 	if err != nil {
 		return "", fmt.Errorf("no merge base for %q: %w", opts.Base, err)
 	}
-	return "Review the committed changes in git diff " + start + ".." + sha + ".", nil
+	return "Committed changes in `git diff " + start + ".." + sha + "`.", nil
 }
 
 func resolve(ctx context.Context, src, ref string) (string, error) {

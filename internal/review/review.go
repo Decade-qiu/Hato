@@ -34,21 +34,32 @@ type Request struct {
 	Providers          map[string]config.Selection
 }
 
+const reviewOnlyGuidelines = "Review only. Do not edit source files or commit changes. You may run relevant builds and tests. Mention any checks that were blocked."
+
 func (r Request) Instructions(scope string) string {
-	task := scope + " Review only. Do not edit source files or commit changes. You may run relevant builds and tests. Mention any checks that were blocked."
-	if r.InstructionsPrefix != "" {
-		task += "\n\n" + r.InstructionsPrefix
+	var sections []string
+	prompt := strings.TrimRight(r.Prompt, "\r\n")
+	hasFocus := strings.TrimSpace(prompt) != ""
+	if hasFocus {
+		sections = append(sections, "## Review Focus\n"+prompt)
 	}
-	if r.Prompt != "" {
-		task += "\n\n" + r.Prompt
+	target := scope
+	if hasFocus && r.Command != "verify" {
+		target += " Prioritize Review Focus if it narrows the scope or specifies checks."
 	}
+	sections = append(sections, "## Target Scope\n"+target)
+	guidelines := reviewOnlyGuidelines
+	if prefix := strings.TrimRight(r.InstructionsPrefix, "\r\n"); strings.TrimSpace(prefix) != "" {
+		guidelines += "\n\n" + prefix
+	}
+	sections = append(sections, "## General Guidelines\n"+guidelines)
 	if r.Plan != "" {
-		task += "\n\n--- Plan ---\n" + r.Plan
+		sections = append(sections, "## Plan\n"+strings.TrimRight(r.Plan, "\r\n"))
 	}
 	if r.Command == "verify" {
-		task += "\n\n" + agent.VerificationInstructions
+		sections = append(sections, "## Verification Requirements\n"+agent.VerificationInstructions)
 	}
-	return task
+	return strings.Join(sections, "\n\n")
 }
 
 func temporaryReview(root string) (string, error) {
@@ -151,7 +162,7 @@ func Run(ctx context.Context, req Request, progress io.Writer) (results []agent.
 	}
 	switch {
 	case req.Command == "verify" && s.Command == "review-plan":
-		scope = "Verify the following revised plan against the earlier review in this conversation."
+		scope = "Revised plan provided below, compared against the earlier review in this conversation."
 	case req.Command == "verify":
 		scope, err = s.Base.VerificationScope(ctx, first, s.Dir())
 		if err != nil {
@@ -165,9 +176,16 @@ func Run(ctx context.Context, req Request, progress io.Writer) (results []agent.
 			return nil, err
 		}
 	}
-	results = runAgents(ctx, req, s.Repo, runDir, req.Instructions(scope), progress)
+	prompt := req.Instructions(scope)
+	results = runAgents(ctx, req, s.Repo, runDir, prompt, progress)
 	if req.Command != "verify" && s.Locked() && saveErr == nil {
-		saveErr = s.Remember(results)
+		saveErr = s.Remember(prompt, results)
+	} else if req.Command == "verify" && s.Locked() {
+		if recordErr := s.RecordRun(req.Command, prompt, results); recordErr != nil {
+			for i := range results {
+				results[i].Warn("failed to update review record: " + recordErr.Error())
+			}
+		}
 	}
 	if saveErr != nil {
 		for i := range results {

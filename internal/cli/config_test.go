@@ -46,8 +46,13 @@ func TestConfigDefaultsAndFlagPrecedence(t *testing.T) {
 	if o.Providers["codex"] != (config.Selection{Model: "code-v1", Effort: "high"}) || o.Providers["claude"] != (config.Selection{Model: "opus[1m]"}) {
 		t.Fatal(o)
 	}
-	if !strings.Contains(o.Instructions("review"), "Include file and line references.\n\nLook for races") {
-		t.Fatal(o)
+	prompt := o.Instructions("review")
+	focusIdx := strings.Index(prompt, "## Review Focus\nLook for races")
+	scopeIdx := strings.Index(prompt, "## Target Scope\nreview")
+	guideIdx := strings.Index(prompt, "## General Guidelines\nReview only.")
+	customIdx := strings.Index(prompt, "Include file and line references.")
+	if focusIdx != 0 || scopeIdx <= focusIdx || guideIdx <= scopeIdx || customIdx <= guideIdx {
+		t.Fatal(prompt)
 	}
 	o, err = parse([]string{"review-plan", "claude-code", "--prompt", "plan", "--json=false", "--no-save=false", "--timeout", "1m", "--effort", "max", "--model", "other-model"})
 	if err != nil || o.json || o.NoSave || o.Timeout != time.Minute || !slices.Equal(o.Agents, []string{"claude"}) || o.Providers["claude"] != (config.Selection{Model: "other-model", Effort: "max"}) {
@@ -122,8 +127,9 @@ esac`
 		}
 	}
 	check(r)
-	if !strings.Contains(read(t, trace+"/codex.input"), "Always cite lines.\n\nFocus here.") {
-		t.Fatal("missing instructions")
+	input := read(t, trace+"/codex.input")
+	if !strings.HasPrefix(input, "## Review Focus\nFocus here.") || !strings.Contains(input, "## General Guidelines\nReview only.") || !strings.Contains(input, "Always cite lines.") {
+		t.Fatal("missing instructions:", input)
 	}
 	write(t, path, `{"agents":["claude"],"no_save":true,"providers":{"codex":{"model":"unrelated"}}}`)
 	r = jsonRun(t, 0, "", "verify", "cc", "cx", "ag")

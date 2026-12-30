@@ -347,8 +347,12 @@ func TestVerificationStateLifecycle(t *testing.T) {
 	root := testRepo(t)
 	dirty(t, root)
 	stubs(t, map[string]string{
-		"claude": `echo '{"session_id":"first","result":"private output"}'`,
-		"agy":    `echo '{"event":"result","result":{"status":"SUCCESS","response":"private output","conversation_id":"second"}}'`,
+		"claude": `
+case "$*" in
+  *"--resume first"*) printf '%s\n' '{"session_id":"first","result":"verified output\nHATO_VERIFY verified"}' ;;
+  *) echo '{"session_id":"first","result":"private output"}' ;;
+esac`,
+		"agy": `echo '{"event":"result","result":{"status":"SUCCESS","response":"private output","conversation_id":"second"}}'`,
 	})
 	r := jsonRun(t, 0, "", "review-code", "claude,agy", "--repo", root, "--prompt", "secret instructions")
 	if !r.Results[0].CanVerify || !r.Results[1].CanVerify {
@@ -371,10 +375,30 @@ func TestVerificationStateLifecycle(t *testing.T) {
 		if err != nil || info.Mode().Perm() != 0600 {
 			t.Fatal("private state required", info, err)
 		}
-		text := read(t, filepath.Join(state, file.Name()))
-		if strings.Contains(text, "secret instructions") || strings.Contains(text, "private output") {
-			t.Fatal("saved a transcript")
+		if file.Name() == "baseline.pack" {
+			text := read(t, filepath.Join(state, file.Name()))
+			if strings.Contains(text, "secret instructions") || strings.Contains(text, "private output") {
+				t.Fatal("baseline pack leaked review text")
+			}
 		}
+	}
+	var saved session.Review
+	if err := json.Unmarshal([]byte(read(t, filepath.Join(state, "review.json"))), &saved); err != nil {
+		t.Fatal(err)
+	}
+	if len(saved.Runs) != 1 || saved.Runs[0].Command != "review-code" || saved.Runs[0].Timestamp == "" ||
+		!strings.Contains(saved.Runs[0].Prompt, "secret instructions") ||
+		len(saved.Runs[0].Results) != 2 || saved.Runs[0].Results[0].Review != "private output" || !saved.Runs[0].Results[0].CanVerify {
+		t.Fatalf("unexpected saved review run: %+v", saved.Runs)
+	}
+	jsonRun(t, 0, "", "verify", "first", "--prompt", "follow-up check")
+	saved = session.Review{}
+	if err := json.Unmarshal([]byte(read(t, filepath.Join(state, "review.json"))), &saved); err != nil {
+		t.Fatal(err)
+	}
+	if len(saved.Runs) != 2 || saved.Runs[1].Command != "verify" || !strings.Contains(saved.Runs[1].Prompt, "follow-up check") ||
+		len(saved.Runs[1].Results) != 1 || saved.Runs[1].Results[0].Review != "verified output" || saved.Runs[1].Results[0].Verdict != "verified" {
+		t.Fatalf("verify run not recorded: %+v", saved.Runs)
 	}
 	lock, err := session.Lock(state)
 	if err != nil {
@@ -401,9 +425,12 @@ func TestVerificationStateLifecycle(t *testing.T) {
 	if _, err := os.Stat(state); !os.IsNotExist(err) {
 		t.Fatal("last forget did not remove baseline")
 	}
-	r = jsonRun(t, 0, "", "review-code", "claude", "--repo", root, "--no-save")
+	r = jsonRun(t, 0, "", "review-code", "claude", "--repo", root, "--no-save", "--prompt", "do not save")
 	if r.Results[0].CanVerify {
 		t.Fatal(r)
+	}
+	if entries, err := os.ReadDir(parent); err != nil || len(entries) != 0 {
+		t.Fatal("--no-save left state behind", entries, err)
 	}
 	jsonRun(t, 1, "", "verify", "first")
 	jsonRun(t, 0, "", "review-code", "claude", "--repo", root)

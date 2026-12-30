@@ -1,6 +1,7 @@
 package session
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"syscall"
 	"time"
 
@@ -23,7 +25,15 @@ var (
 	reviewDirName = regexp.MustCompile(`^review-[0-9]+$`)
 )
 
-// One private directory per review. The native clients own the transcripts.
+type RunRecord struct {
+	Timestamp string         `json:"timestamp"`
+	Command   string         `json:"command"`
+	Prompt    string         `json:"prompt"`
+	Results   []agent.Result `json:"results"`
+}
+
+// One private directory per review. The native clients own their transcripts;
+// review.json records the assembled prompts and results for local inspection.
 // The directory name is random and stable, never derived from a session ID.
 type Review struct {
 	Repo      string                      `json:"repo"`
@@ -31,6 +41,7 @@ type Review struct {
 	Sessions  map[string]string           `json:"sessions"` // native ID -> CLI
 	Providers map[string]config.Selection `json:"providers,omitempty"`
 	Base      Baseline                    `json:"baseline"`
+	Runs      []RunRecord                 `json:"runs,omitempty"`
 
 	dir  string
 	lock *os.File
@@ -127,8 +138,11 @@ func ScanReviews(parent, id string) (string, error) {
 		if id == "" {
 			continue
 		}
-		var s Review
-		if err := s.read(dir); err == nil && s.Sessions[id] != "" {
+		var meta struct {
+			Sessions map[string]string `json:"sessions"`
+		}
+		if data, err := os.ReadFile(filepath.Join(dir, "review.json")); err == nil &&
+			json.Unmarshal(data, &meta) == nil && meta.Sessions[id] != "" {
 			if found != "" {
 				return "", fmt.Errorf("ambiguous review session %q", id)
 			}
@@ -170,8 +184,11 @@ func (s *Review) read(dir string) error {
 }
 
 func (s *Review) write() error {
-	data, err := json.Marshal(s)
-	if err != nil {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(s); err != nil {
 		return err
 	}
 	f, err := os.CreateTemp(s.dir, "metadata-")
@@ -179,7 +196,7 @@ func (s *Review) write() error {
 		return err
 	}
 	defer os.Remove(f.Name())
-	_, err = f.Write(data)
+	_, err = f.Write(buf.Bytes())
 	if err := errors.Join(err, f.Close()); err != nil {
 		return err
 	}
@@ -264,7 +281,7 @@ func (s *Review) CheckSource(ctx context.Context, command, repo, plan string, re
 	return nil
 }
 
-func (s *Review) Remember(results []agent.Result) error {
+func (s *Review) Remember(prompt string, results []agent.Result) error {
 	s.Sessions = make(map[string]string)
 	s.Providers = make(map[string]config.Selection)
 	for _, r := range results {
@@ -279,13 +296,9 @@ func (s *Review) Remember(results []agent.Result) error {
 			s.Providers[r.Agent] = r.Selection
 		}
 	}
-	if len(s.Sessions) != 0 {
-		if err := s.write(); err != nil {
-			return err
-		}
-	}
-	for i := range results {
-		r := &results[i]
+	saved := slices.Clone(results)
+	for i := range saved {
+		r := &saved[i]
 		if r.OK {
 			r.CanVerify = s.Sessions[r.SessionID] == r.Agent
 			if !r.CanVerify {
@@ -293,5 +306,27 @@ func (s *Review) Remember(results []agent.Result) error {
 			}
 		}
 	}
+	if len(s.Sessions) != 0 {
+		s.Runs = []RunRecord{{
+			Timestamp: time.Now().Format(time.RFC3339),
+			Command:   s.Command,
+			Prompt:    prompt,
+			Results:   saved,
+		}}
+		if err := s.write(); err != nil {
+			return err
+		}
+	}
+	copy(results, saved)
 	return nil
+}
+
+func (s *Review) RecordRun(command, prompt string, results []agent.Result) error {
+	s.Runs = append(s.Runs, RunRecord{
+		Timestamp: time.Now().Format(time.RFC3339),
+		Command:   command,
+		Prompt:    prompt,
+		Results:   slices.Clone(results),
+	})
+	return s.write()
 }
