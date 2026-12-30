@@ -11,11 +11,15 @@
 [![Git](https://img.shields.io/badge/Git-2.31%2B-F05032?logo=git&logoColor=white)](https://git-scm.com/)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-[Features](#features--highlights) · [Quick Start](#quick-start) · [Commands](#common-commands) · [Configuration](#configuration) · [Verification](#verification-workflow) · [Full Reference](docs/reference.md)
+[What is Hato?](#what-is-hato) · [Features](#features--highlights) · [Quick Start](#quick-start) · [Commands](#common-commands) · [Configuration](#configuration) · [Verification](#verification-workflow) · [Full Reference](docs/reference.md)
 
 </div>
 
 ---
+
+## What is Hato?
+
+**Hato** is an **agent-oriented CLI** for parallel multi-model code and plan reviews. Built to be invoked autonomously by coding agents via its bundled [Agent Skill](skills/hato-skill/SKILL.md) (and just as ergonomic for developers in the terminal), it solves the "single agent grading its own work" problem: dispatch the same working diff, branch, commit, or design plan once to independent reviewer CLIs (`codex`, `agy`, and `claude`) inside isolated copy-on-write snapshots, collect structured JSON findings together, and resume the exact same reviewer conversations with `hato verify` to confirm fixes before shipping.
 
 <p align="center">
   <img src="assets/preview.svg" alt="Hato CLI Preview" width="100%" />
