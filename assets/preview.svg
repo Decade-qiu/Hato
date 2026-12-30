@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1032 500" width="1032" height="500">
+  <!-- macOS Terminal Window (No Outer Margins, Transparent Corners) -->
+  <rect x="0.5" y="0.5" width="1031" height="499" rx="14" fill="#0D1117" stroke="#30363D" stroke-width="1"/>
+
+  <!-- Terminal Title Bar -->
+  <path d="M1,14.5 a13.5,13.5 0 0,1 13.5,-13.5 h1003 a13.5,13.5 0 0,1 13.5,13.5 v27.5 h-1030 z" fill="#161B22"/>
+  <line x1="1" y1="42" x2="1031" y2="42" stroke="#21262D" stroke-width="1"/>
+  <circle cx="26" cy="21" r="6" fill="#FF5F56"/>
+  <circle cx="46" cy="21" r="6" fill="#FFBD2E"/>
+  <circle cx="66" cy="21" r="6" fill="#27C93F"/>
+  <text x="516" y="26" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif" font-size="13" font-weight="500" fill="#8B949E">hato — zsh — 104×24</text>
+
+  <!-- Terminal Content -->
+  <g font-family="'SF Mono', 'JetBrains Mono', Menlo, Monaco, Consolas, monospace" font-size="14.5">
+    <!-- Command 1 -->
+    <text x="32" y="80" fill="#7EE787">$</text>
+    <text x="50" y="80" fill="#E6EDF3">hato</text>
+    <text x="94" y="80" fill="#79C0FF">review-code</text>
+    <text x="200" y="80" fill="#D2A8FF">codex agy claude</text>
+    <text x="350" y="80" fill="#A5D6FF">--prompt 'Check retry &amp; cancellation races.'</text>
+
+    <!-- Stderr Progress -->
+    <text x="32" y="114" fill="#8B949E">hato [review-code] preparing isolated snapshots for codex, agy, claude</text>
+    <text x="32" y="138" fill="#8B949E">hato [review-code] 1/3 done | finished codex  | running agy, claude | 16s elapsed</text>
+    <text x="32" y="162" fill="#8B949E">hato [review-code] 2/3 done | finished agy    | running claude      | 24s elapsed</text>
+    <text x="32" y="186" fill="#7EE787">hato [review-code] 3/3 done | finished claude | 31s elapsed</text>
+
+    <!-- Findings Card inside Terminal -->
+    <rect x="32" y="206" width="968" height="114" rx="8" fill="#161B22" stroke="#30363D" stroke-width="1"/>
+    <text x="52" y="232" fill="#79C0FF" font-weight="700">codex</text>
+    <text x="108" y="232" fill="#8B949E">· session_id: 0195a8f2</text>
+    <text x="326" y="232" fill="#F0883E">internal/worker/retry.go:57</text>
+    <text x="576" y="232" fill="#E6EDF3">retries without reusing idempotency key</text>
+
+    <text x="52" y="264" fill="#58A6FF" font-weight="700">agy</text>
+    <text x="108" y="264" fill="#8B949E">· session_id: 88c4d10e</text>
+    <text x="326" y="264" fill="#F0883E">internal/worker/retry.go:82</text>
+    <text x="576" y="264" fill="#E6EDF3">canceled context skips cleanup lock</text>
+
+    <text x="52" y="296" fill="#D2A8FF" font-weight="700">claude</text>
+    <text x="108" y="296" fill="#8B949E">· session_id: 4f21b9c3</text>
+    <text x="326" y="296" fill="#7EE787">confirmed both findings</text>
+    <text x="546" y="296" fill="#8B949E">+ suggested unit test for concurrent cancel</text>
+
+    <!-- Command 2: Verify -->
+    <text x="32" y="360" fill="#8B949E"># Apply fixes in the original checkout, then verify in the same conversations</text>
+    <text x="32" y="390" fill="#7EE787">$</text>
+    <text x="50" y="390" fill="#E6EDF3">hato</text>
+    <text x="94" y="390" fill="#79C0FF">verify</text>
+    <text x="156" y="390" fill="#D2A8FF">0195a8f2 88c4d10e 4f21b9c3</text>
+    <text x="396" y="390" fill="#A5D6FF">--json</text>
+
+    <!-- Verify Results -->
+    <text x="32" y="424" fill="#7EE787">✓ codex   verdict: verified</text>
+    <text x="298" y="424" fill="#8B949E">idempotency key preserved; TestRetryCancel passed (4.8s)</text>
+    <text x="32" y="450" fill="#7EE787">✓ agy     verdict: verified</text>
+    <text x="298" y="450" fill="#8B949E">lock released on context cancel; no regressions (6.1s)</text>
+    <text x="32" y="476" fill="#7EE787">✓ claude  verdict: verified</text>
+    <text x="298" y="476" fill="#8B949E">all prior findings resolved cleanly (5.3s)</text>
+  </g>
+</svg>

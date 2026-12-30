@@ -1,45 +1,131 @@
+<div align="center">
+
+<img src="assets/banner.svg" alt="Hato" width="320" />
+
 # Hato
 
-Ask Codex, Antigravity and Claude Code to review the same code or plan in parallel. Fix the findings in the original checkout, then send the latest files back to the same conversations with `hato verify`.
+**Send once. Hear every voice. Verify the return.**
 
-> **Use trusted repositories only.** Reviews copy ignored files, including `.env`, local Git configuration, hooks and build artifacts. Hato disables the reviewers' CLI sandboxes and approval prompts. Reviewers can run commands, access the host and send data to their providers. Each CLI uses its own credentials and quota.
+[![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-000000?logo=apple&logoColor=white)](#quick-start)
+[![Go](https://img.shields.io/badge/Go-1.25%2B-00ADD8?logo=go&logoColor=white)](https://go.dev/)
+[![Git](https://img.shields.io/badge/Git-2.31%2B-F05032?logo=git&logoColor=white)](https://git-scm.com/)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-## Quick start
+[Features](#features--highlights) · [Quick Start](#quick-start) · [Commands](#common-commands) · [Configuration](#configuration) · [Verification](#verification-workflow) · [Full Reference](docs/reference.md)
 
-Build with Go 1.25+ and Make. Hato runs on macOS and Linux with GNU cp. It needs Git 2.31+, `/bin/cp` and the CLIs you choose. Sign in to each CLI and make sure it is on PATH.
+</div>
+
+---
+
+<p align="center">
+  <img src="assets/preview.svg" alt="Hato CLI Preview" width="100%" />
+</p>
+
+> [!IMPORTANT]
+> **Use trusted repositories only.** Hato copies ignored files (including `.env`, local Git config, hooks, and build artifacts) into disposable snapshots and disables reviewer CLI sandboxes and approval prompts. Reviewers can run commands, access the host, and send data to their providers using each CLI's own credentials and quota.
+
+## Features & Highlights
+
+- **Parallel Multi-Agent Reviews** — Dispatch the same code diff, commit, branch, or design plan to `codex`, `agy` (Antigravity), and `claude` (Claude Code) simultaneously, keeping each reviewer independent until every run completes.
+- **Fast Copy-on-Write Snapshots** — Freezes a lightweight, isolated copy-on-write snapshot per run so reviewers can inspect files and run tests freely without ever modifying your working tree.
+- **Stateful Fix Verification (`hato verify`)** — Apply fixes locally, then send the latest changes back to the exact same reviewer conversations to receive structured `verified`, `unresolved`, or `inconclusive` verdicts.
+
+## Quick Start
+
+**Prerequisites:** Go 1.25+, Make, Git 2.31+, `/bin/cp` (macOS or Linux with GNU `cp`), and at least one signed-in reviewer CLI (`codex`, `agy`, or `claude`) on `PATH`.
 
 ```sh
+# Build locally
 make build
 ./bin/hato -h
-./bin/hato review-code codex claude --repo /path/to/repo --json \
+
+# Install binary to ~/.local/bin/hato (override with PREFIX=...)
+make install
+
+# Optional: install the Hato agent skill to ~/.agents/skills (override with SKILLS_DIR=...)
+make install-skill
+```
+
+Run your first parallel review:
+
+```sh
+hato review-code codex claude --repo /path/to/repo --json \
   --prompt 'Can a retry charge twice? Cite the exact sequence and lines.'
 ```
 
-To use Hato from other projects, run `make install` for `~/.local/bin/hato` and optionally `make install-skill` for [the agent skill](skills/hato-skill/SKILL.md) under `~/.agents/skills`. Override `PREFIX` or `SKILLS_DIR` to install elsewhere.
+## Common Commands
 
-### Common commands
+Agent names can precede or follow the review subcommand (spaces or commas both work). Aliases `codex-cli`, `agy-cli`, and `claude-code` are also accepted. Run `hato COMMAND -h` for full options.
+
+### Code & Plan Reviews
 
 ```sh
+# Review current working copy (staged, unstaged, and non-ignored untracked files)
 hato review-code codex claude --json --prompt 'Check cancellation races.'
+
+# Review a branch against a base ref, or a single commit
 hato review-code agy --base origin/main --json
 hato review-code claude --commit HEAD --json
-hato review-plan agy codex --plan docs/migration.md --json
 
-# After applying fixes in the original checkout
+# Review a design or migration plan (from a file or stdin via --plan -)
+hato review-plan agy codex --plan docs/migration.md --json
+```
+
+### Fix Verification & Cleanup
+
+```sh
+# Verify fixes in the original checkout using session IDs from the initial review
 hato verify "$SESSION_ID" --json
 hato verify "$ID1" "$ID2" --json --prompt 'Recheck the retry path.'
+
+# Verify a revised plan
 hato verify "$PLAN_ID" --plan docs/migration.md --json
 
-# Discover models and the effort levels each one advertises
+# Remove local Hato verification state (preserves native CLI history)
+hato forget "$ID1" "$ID2"
+```
+
+### Model Discovery
+
+```sh
+# List available models and advertised effort levels across installed CLIs
 hato model list
 hato model list codex claude --json
 ```
 
-Use `hato COMMAND -h` for command-specific options. Agent names can precede or follow the review command. Spaces and commas both work. Hato accepts the aliases `codex-cli`, `agy-cli` and `claude-code`. Select each CLI at most once per review.
+### Key Flags
 
-## Set global defaults
+| Flag | Applies To | Description |
+| --- | --- | --- |
+| `--prompt TEXT\|-` | `review-*`, `verify` | Review focus or stdin (`-`). Without `--plan`, supplies the plan text in `review-plan`. |
+| `--base REF` / `--commit REF` | `review-code` | Mutually exclusive. Review merge-base..HEAD or a single commit (excludes uncommitted edits). |
+| `--plan FILE\|-` | `review-plan`, `verify` | Path to plan file (relative to caller) or stdin (`-`). |
+| `--model [AGENT=]ID` | `review-*`, `verify` | Pin model ID. Repeat `AGENT=ID` when running multiple reviewers. |
+| `--effort [AGENT=]LEVEL` | `review-*`, `verify` | Set reasoning effort, or pass `-` / `AGENT=-` to clear an inherited level. |
+| `--repo DIR` | `review-*`, `verify` | Target repository directory (defaults to current repo, or saved checkout on `verify`). |
+| `--reuse DIR` | `review-*`, `verify` | Assert that a repo-relative Git-ignored directory exists in the snapshot. |
+| `--timeout DURATION` | `review-*`, `verify`, `model list` | Per-CLI deadline (`20m` default for reviews/verify, `20s` for `model list`). |
+| `--json` | All commands | Emit a single JSON report to `stdout`. |
+| `--no-save` | `review-*` | Skip saving local verification state. |
+| `--config FILE` | All commands | Override config file path. |
 
-The optional global file is `~/.config/hato/config.json`, or `$XDG_CONFIG_HOME/hato/config.json` when XDG_CONFIG_HOME is an absolute path. To try the [example config](config.example.json) without installing it, run `hato review-code --config ./config.example.json --prompt 'Check retries.'` from this project.
+## Configuration
+
+Hato reads **one** optional JSON configuration file with the following precedence:
+
+1. `--config FILE` (CLI flag)
+2. `HATO_CONFIG` (environment variable)
+3. `$XDG_CONFIG_HOME/hato/config.json` (if absolute) or `~/.config/hato/config.json`
+
+A missing default file is ignored. Explicitly selected missing files, unknown keys, or invalid values fail fast before launching any reviewer. Hato never reads configuration from the target repository.
+
+Try the bundled [config.example.json](config.example.json) without installing it:
+
+```sh
+hato review-code --config ./config.example.json --prompt 'Check retries.'
+```
+
+### Example `config.json`
 
 ```json
 {
@@ -56,142 +142,61 @@ The optional global file is `~/.config/hato/config.json`, or `$XDG_CONFIG_HOME/h
 }
 ```
 
-These model IDs are examples. Check `hato model list` for your installation before pinning one. All fields are optional. With the defaults above, the first command below runs both configured reviewers with JSON output. The second runs only Antigravity.
+> Model IDs above are examples—run `hato model list` to inspect the IDs and effort levels available in your environment.
+
+### Configuration Fields
+
+All fields are optional:
+
+| Field | Type | Default | Effect |
+| --- | --- | --- | --- |
+| `agents` | `string[]` | `[]` | Ordered default reviewers for `review-code` and `review-plan`. Passing explicit reviewers on the CLI replaces this list. |
+| `json` | `bool` | `false` | Emit a single JSON object to `stdout`. Override for one run with `--json=false`. |
+| `timeout` | `string` | `"20m"` | Positive Go duration deadline per CLI (e.g. `"15m"`, `"30m"`). Overridden by `--timeout`. |
+| `no_save` | `bool` | `false` | Skip saving local verification records and baselines. Override with `--no-save=false`. |
+| `instructions` | `string` | `""` | Shared guidance appended under `General Guidelines` (after built-in read-only rules and task-specific `Review Focus`). |
+| `providers` | `object` | `{}` | Per-provider `{ "model", "effort" }` defaults keyed by `codex`, `agy`, or `claude`. Configuring a provider does not select it. |
+
+### Model & Effort Resolution
 
 ```sh
-hato review-code --prompt 'Check cancellation races.'
-hato review-code agy --prompt 'Check cancellation races.'
-```
-
-| Field | Effect |
-| --- | --- |
-| `agents` | Ordered defaults for new code and plan reviews. Explicit reviewers replace this list. Without defaults, name at least one CLI. |
-| `json` | Emit a single JSON object. Use `--json=false` to get human-readable output for one call. |
-| `timeout` | Deadline per CLI for reviews and verification. Defaults to `20m`. A command-line `--timeout` overrides this setting. |
-| `no_save` | Skip saving new verification state. Use `--no-save=false` to enable it for a single review. |
-| `instructions` | Shared review and verification guidance. Placed under `General Guidelines` after the built-in read-only rules and after the task-specific `Review Focus`. |
-| `providers` | Optional `model` and `effort` defaults keyed by `codex`, `agy` or `claude`. Configuring a provider does not select it. |
-
-Hato reads one file. `--config FILE` takes precedence over `HATO_CONFIG`, then the global location. A missing default file is fine. Missing explicitly selected files, unknown keys and invalid configuration fail before launching a reviewer. Hato never searches the current repository for configuration.
-
-## Choose models and effort
-
-```sh
-# Pass a native ID and an effort level to one reviewer
+# Single reviewer with native ID and effort
 hato review-code codex --model gpt-5.5 --effort high --json
 
-# Use provider-specific IDs and override the shared effort for Claude
+# Multiple reviewers with scoped overrides (scoped flags always beat shared flags)
 hato review-code codex claude --json \
   --model codex=gpt-5.5 --model 'claude=opus[1m]' \
   --effort high --effort claude=medium
 
-# Override one reviewer for this verification
-hato verify "$ID1" "$ID2" --effort codex=high --json
+# Clear an inherited effort level on verify without changing saved defaults
+hato verify "$ID1" "$ID2" --effort claude=- --json
 ```
 
-`--model ID` requires one reviewer. For multiple reviewers, repeat `--model AGENT=ID`. `--effort LEVEL` applies to all selected reviewers. A scoped flag wins over a shared flag regardless of order.
+- **Independent inheritance**: Changing `--model` alone keeps the configured or saved `effort`.
+- **Verification stability**: `hato verify` inherits the model and effort from the original review even if `config.json` changed later.
+- **Pass-through IDs**: Reviews pass native model IDs directly without a discovery round trip, so custom model IDs and aliases work.
 
-Model and effort inherit independently. Changing the model alone keeps the configured or saved effort. Use `--effort -` to omit the effort argument for this call, or `--effort claude=-` to clear it for one reviewer. This also works on `verify` and leaves saved defaults unchanged.
+## Verification Workflow
 
-Verification reuses the model and effort requested for the original review, even after the config changes. Explicit overrides on `verify` apply to that call in Hato. A native client may also remember settings in its session. The JSON fields `model` and `effort` describe the values Hato passed. A provider may resolve an alias, apply a policy cap or select a fallback.
+1. Run `review-code` or `review-plan` and save each `session_id` where `can_verify: true`.
+2. Apply fixes and run tests in your **original checkout** (committing is optional).
+3. Run `hato verify ID [ID...]` (for plans, pass the full revised plan with `--plan FILE|-`). Hato diffs the original snapshot against your current checkout and resumes the exact reviewer sessions.
+4. Inspect each result's `verdict` (`verified`, `unresolved`, or `inconclusive`) and iterate with the same IDs until clean. Run `hato forget ID` when done (records also expire automatically after 7 idle days).
 
-### How discovery works
-
-`hato model list [AGENT...]` queries installed CLIs in parallel. It needs no repository and sends no user prompt. By default it queries all three, independently of the configured review list. Use `--timeout` to change the discovery deadline of 20 seconds per CLI.
-
-| CLI | Source of model IDs and effort levels |
+| Exit Code | Meaning |
 | --- | --- |
-| [Codex](https://developers.openai.com/codex/cli/reference/) | `codex debug models` supplies visible model slugs and reasoning levels. JSON includes `default_effort` when available. |
-| [Antigravity](https://antigravity.google/docs/cli/reference/) | `agy models` lists native variants. Hato groups matching ID and display-name suffixes into [base models with effort levels](https://antigravity.google/docs/business/models/). The `variants` map preserves the exact native IDs. |
-| [Claude Code](https://code.claude.com/docs/en/cli-reference) | The streaming SDK initialization response supplies model values, including aliases, and each value's supported effort levels. Discovery disables tools, MCP servers and session persistence. |
+| `0` | All reviews/catalogs succeeded, all verifications passed (`verified`), or cleanup succeeded |
+| `1` | CLI, session, discovery, or workspace failure |
+| `2` | Invalid arguments, configuration, or input |
+| `3` | All verify calls returned `ok`, with at least one `unresolved` or `inconclusive` verdict |
+| `130` | Interrupted or terminated |
 
-With `--json`, read `results[].agent`, `ok`, `models[].id` and `models[].efforts`. A dash in the table or an empty effort list means the CLI advertised no separate levels. For that model, omit effort or clear an inherited level with `--effort -`. Catalogs depend on the CLI version, account and provider configuration. Discovery does not test paid inference or guarantee quota. If a CLI fails, Hato returns the other catalogs and an error for that CLI. Reviews pass native choices through without a discovery round trip, so custom model IDs also work.
+## More Documentation
 
-## Review scope and input
+- [**Full Reference (`docs/reference.md`)**](docs/reference.md) — Detailed review scopes, model discovery internals, JSON output schema, snapshot isolation & storage layout, and development guide.
+- [**Agent Skill (`skills/hato-skill/SKILL.md`)**](skills/hato-skill/SKILL.md) — Instructions for coding agents invoking Hato autonomously.
+- [**Example Config (`config.example.json`)**](config.example.json) — Ready-to-use configuration template.
 
-- **Working copy** — `review-code` covers staged, unstaged and non-ignored untracked files. An empty diff keeps the same scope. Use `--commit HEAD` to review the latest commit.
-- **Branch or commit** — `--base REF` compares the merge base with HEAD. `--commit REF` checks the changes introduced by that commit at its revision. Both exclude current uncommitted source edits and include local ignored artifacts. Tracked files at the selected revision take priority. Hato resolves refs locally without fetching.
-- **Plans** — `review-plan --plan FILE` resolves the file relative to the caller. Inside a Git repository, reviewers also get a code snapshot. Outside Git, omitting `--repo` gives each reviewer an empty repository. For a short standalone plan, supply it as `--prompt` and omit `--plan`.
-- **Location** — `--repo DIR` selects the repository containing that directory. Otherwise Hato uses the current repository for a new review and the saved checkout for verification.
-- **Input** — Use `--prompt -` or `--plan -` for stdin. Only one input may use stdin. Files and stdin must contain nonempty UTF-8 text up to 4 MiB.
+## License
 
-```sh
-hato review-plan agy claude --plan - --json --prompt 'Check the rollback window.' <<'PLAN'
-Write both fields for one week. Move reads to the new field, then remove the old one.
-PLAN
-```
-
-## Verify fixes
-
-1. Keep the native `session_id` for each result with `can_verify: true`. Check the findings against the original source.
-2. Make fixes in the original checkout and run relevant tests. A commit is optional.
-3. Pass one or more IDs from the same review to `hato verify`. The repeatable `--session-id ID` flag also works. For plans, provide the full revised plan with `--plan FILE` or `--plan -`.
-4. Inspect the evidence and address remaining issues. Reuse the same IDs for each subsequent round. Use `hato forget ID` when the record is no longer needed.
-
-Hato rebuilds each reviewer's private copy at its original absolute path. It resumes [Codex](https://developers.openai.com/codex/noninteractive/) with `exec resume`, Antigravity with [`--conversation`](https://antigravity.google/docs/cli/headless/) and Claude Code with `--resume`. Use the original account and CLI history directories. Missing or mismatched session IDs cause an error. A lock prevents simultaneous verification and cleanup of the same review.
-
-Code verification always compares the **first reviewed snapshot** with the **current checkout**, including later commits and uncommitted changes. Check the current branch before verifying. Hato tracks the index and files on disk separately using a temporary index in the isolated copy. Reviewers receive runnable Git diff commands that include non-ignored new files. For `--base` and `--commit`, the starting point is the reviewed revision. Supply only the session IDs on verification. Inspect dirty submodules separately because the parent tree records only their commit pointers.
-
-## Results and exit codes
-
-During `review-code`, `review-plan` and `verify`, Hato writes progress to **stderr** at workspace preparation, launch, each CLI completion and every 30 seconds while waiting. A completion line only indicates that a CLI stopped. Findings, verdicts and error details stay private until all reviewers finish.
-
-```text
-hato [review-code] preparing workspaces for codex, agy
-hato [review-code] 0/2 done | running codex, agy | 0s elapsed
-hato [review-code] 1/2 done | finished codex | running agy | 18s elapsed
-hato [review-code] 1/2 done | running agy | 30s elapsed
-hato [review-code] 2/2 done | finished agy | 42s elapsed
-```
-
-Read the final report from **stdout** in request order. With `--json`, capture stdout separately and check the top-level `error` and each result even on a nonzero exit. By default, Hato writes Markdown reviews to stdout and session IDs, warnings and errors to stderr.
-
-Hato converts paths inside a reviewer's disposable checkout to repository-relative paths in review text, warnings and errors. For example, `[main.go](file:///…/work/agy/main.go#L104-L116)` becomes `[main.go](main.go#L104-L116)`. Resolve citations against the reviewed revision.
-
-```json
-{
-  "command": "verify",
-  "results": [
-    {
-      "agent": "codex",
-      "session_id": "01234567-89ab-cdef-0123-456789abcdef",
-      "can_verify": true,
-      "ok": true,
-      "verdict": "unresolved",
-      "review": "Cancellation is fixed. The retry path at src/job.go:57 still enqueues work. TestCancelRetry failed.",
-      "duration_ms": 5300
-    }
-  ]
-}
-```
-
-`ok` means the reviewer returned a nonempty response. Check `review`, `warning` and `error` for evidence and blocked actions. On verification, `verified` means the reviewer considers all findings addressed with no new blockers. `unresolved` indicates remaining problems. `inconclusive` indicates insufficient evidence. Hato also returns `inconclusive` for a missing or conflicting final verdict marker, a missing explanation, or a positive verdict with a detected tool denial.
-
-| Exit | Meaning |
-| --- | --- |
-| 0 | All requested reviews or catalogs returned, all selected verifications passed, or cleanup succeeded |
-| 1 | A CLI, session, discovery or workspace operation failed |
-| 2 | Invalid arguments, configuration or input |
-| 3 | All verification calls returned but at least one verdict was unresolved or inconclusive |
-| 130 | Interrupted or terminated |
-
-Deadlines start when each CLI launches. Allow extra time for snapshot preparation and cleanup. A timeout stops that process group and lets other reviewers finish. Each CLI's stdout is limited to 32 MiB, including event streams.
-
-## Storage and isolation
-
-- Hato stores private verification records (`0600`) under `$XDG_STATE_HOME/hato` or `~/.local/state/hato`. Set `HATO_STATE_DIR` to an absolute directory outside the repository to relocate them. `review.json` includes the checkout path, CLI and session associations, requested model settings, review type, Git tree IDs, and per-run prompts and reviewer results (`runs`) for local inspection. Additional Git objects can contain uncommitted source, including sensitive files. Before the first commit, this can include all non-ignored source.
-- Records expire after seven idle days and are pruned on later access. Removing the last session with `forget` releases the shared baseline and `review.json`. `--no-save` skips writing Hato state completely. Native CLIs still manage their own history separately. If the baseline cannot be saved, check `can_verify` and `warning`. Sessions without a baseline require a new review.
-- Hato freezes one snapshot before starting any reviewers. Each copy has private Git metadata and a temporary directory. On macOS Hato uses `cp -c` and on Linux GNU `cp --reflink=auto`. Large repositories can require a full copy. Ignored dependencies, build outputs and local configuration travel with the snapshot. `--reuse DIR` checks for an ignored directory relative to the repository root. External caches, databases, services and ports may still be shared.
-- Snapshot setup disables Git hooks. Git clean filters can run when recording file contents. Reviewers inherit copied configuration and hooks. Linked worktrees, initialized submodules and shared clones are detached from source Git metadata. Historical checkouts use available local submodule commits and Git LFS objects. Missing objects or mismatched dependencies can prevent checks.
-- Internal absolute symlinks and project-local cache paths are redirected where possible. External symlinks stay intact. Scripts and hard-coded paths may reach outside the copy. Review prompts allow tests and prohibit edits or commits, but the CLIs retain host access. Hato never merges changes back. `HATO_REVIEW=1` prevents recursive reviews.
-- Avoid branch switches or large edits during snapshot creation. Hato removes disposable copies after normal completion, failure, timeout or interruption. A hard kill may leave a copy behind. Verification clears any stale copy before rebuilding.
-
-## Development
-
-```sh
-make test
-```
-
-Tests use temporary Git repositories and local CLI stand-ins. They need no sign-in or model quota. See [cmd/hato](cmd/hato/main.go) and [internal/cli](internal/cli/cli.go) for the CLI, [internal/config](internal/config/config.go) for settings, [internal/agent](internal/agent/agent.go) for client execution, event parsing and model discovery, [internal/review](internal/review/review.go) for parallel review orchestration, [internal/session](internal/session/session.go) for verification state and baselines, and [internal/workspace](internal/workspace/git.go) for snapshots and environment isolation.
-
-Design references include [T3 Code](https://github.com/pingdotgg/t3code/blob/9a3ba77954b78cf9a23c2eae511cef5a32ac7c0f/apps/server/src/vcs/worktreeCheckoutCache.ts), [Orca](https://github.com/stablyai/orca/blob/038684d3853e9916549084f05beb46c046714728/src/main/filesystem/macos-tree-clone.ts), [Worktrunk](https://github.com/max-sixty/worktrunk/blob/e705c7fc44513ee96e4c9e1a75ed7dbeabebd03a/src/commands/step/copy_ignored.rs), [codex-review](https://github.com/cloudsignal/codex-review) and [OpenCode](https://github.com/anomalyco/opencode/blob/dev/packages/core/src/snapshot.ts).
+Licensed under the [Apache License 2.0](LICENSE).

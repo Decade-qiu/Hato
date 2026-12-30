@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 364 132" width="364" height="132">
+  <defs>
+    <linearGradient id="cardBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F8FAFC"/>
+      <stop offset="55%" stop-color="#F1F5F9"/>
+      <stop offset="100%" stop-color="#EFF6FF"/>
+    </linearGradient>
+    <pattern id="cardDots" x="0" y="0" width="18" height="18" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="0.9" fill="#CBD5E1" opacity="0.5"/>
+    </pattern>
+    <linearGradient id="wingBlack" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="wingGray" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#64748B"/>
+      <stop offset="100%" stop-color="#334155"/>
+    </linearGradient>
+    <linearGradient id="wingBlue" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#0284C7"/>
+    </linearGradient>
+    <linearGradient id="hatoTextGrad" x1="0%" y1="0%" x2="100%" y2="85%">
+      <stop offset="0%" stop-color="#0F172A"/>
+      <stop offset="22%" stop-color="#475569"/>
+      <stop offset="38%" stop-color="#0284C7"/>
+      <stop offset="54%" stop-color="#0F172A"/>
+      <stop offset="72%" stop-color="#64748B"/>
+      <stop offset="88%" stop-color="#0EA5E9"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Compact Rounded Card Background (equal 32px left & right padding) -->
+  <rect x="2" y="2" width="360" height="128" rx="22" fill="url(#cardBg)"/>
+  <rect x="2" y="2" width="360" height="128" rx="22" fill="url(#cardDots)"/>
+  <rect x="2.5" y="2.5" width="359" height="127" rx="21.5" fill="none" stroke="#CBD5E1" stroke-width="1"/>
+
+  <!-- Origami Dove Icon (leftmost x = 26 + 8 = 34 -> 32px inner margin) -->
+  <g transform="translate(26, 14)">
+    <!-- Back wing (gray) -->
+    <polygon points="40,4 72,48 48,54 24,22" fill="url(#wingGray)"/>
+    <!-- Front main wing (black) -->
+    <polygon points="8,18 68,52 46,72 22,50" fill="url(#wingBlack)"/>
+    <!-- Tail (black) -->
+    <polygon points="46,72 26,96 42,102 58,76" fill="url(#wingBlack)"/>
+    <!-- Body / Chest (gray) -->
+    <polygon points="46,72 86,52 72,78 58,76" fill="url(#wingGray)"/>
+    <!-- Geometric accent facet (blue) -->
+    <polygon points="62,48 76,56 68,72 56,64" fill="url(#wingBlue)"/>
+    <!-- Head & Beak -->
+    <polygon points="72,44 88,42 96,52 84,56" fill="url(#wingBlack)"/>
+    <polygon points="94,48 104,52 94,55" fill="#0EA5E9"/>
+  </g>
+
+  <!-- Black / Gray / Blue Cross-Toned Wordmark (rightmost x ≈ 330 -> 32px inner margin) -->
+  <text x="152" y="96"
+        font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif"
+        font-size="84"
+        font-weight="800"
+        letter-spacing="-2.5"
+        fill="url(#hatoTextGrad)">Hato</text>
+</svg>
