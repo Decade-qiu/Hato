@@ -2,8 +2,6 @@
 
 <img src="assets/banner.svg" alt="Hato" width="320" />
 
-# Hato
-
 **Send once. Hear every voice. Verify the return.**
 
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-000000?logo=apple&logoColor=white)](#quick-start)
