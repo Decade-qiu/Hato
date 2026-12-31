@@ -3,7 +3,11 @@
   "json": true,
   "timeout": "20m",
   "no_save": false,
-  "instructions": "Focus on actionable findings backed by concrete evidence (cite file relative paths and line numbers for code, or concrete failure scenarios for plans). Explain the impact and suggest the simplest appropriate fix. Avoid low-value nitpicks, over-engineering, excessive defensive programming, and unnecessary changes. Respect existing project conventions and design intent. If no actionable issues are found, say so clearly.",
+  "verify_limits": { "soft": 2, "hard": 3 },
+  "instructions": {
+    "review": "Review in context. Skip nits and speculative safeguards. For each material issue, give the location (file:line or plan step), realistic trigger, impact and minimal fix. Say if none qualify.",
+    "verify": "Recheck only prior findings and direct regressions. Briefly note resolved or invalid findings. Cite evidence for open issues and flag any uncertainty."
+  },
   "providers": {
     "codex": { "effort": "high" },
     "claude": { "effort": "medium" }
