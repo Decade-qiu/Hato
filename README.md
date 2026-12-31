@@ -17,7 +17,7 @@
 
 ## What is Hato?
 
-**Hato** runs independent code and plan reviews in parallel with Codex, Antigravity and Claude Code. Use it from the terminal or through the bundled [Agent Skill](skills/hato-skill/SKILL.md). Each reviewer gets a separate copy of the same snapshot. Hato collects their responses in one report and can resume the same conversations after you make changes.
+**Hato** is an **agent-oriented CLI** for parallel code and plan reviews across multiple models. With the bundled [Agent Skill](skills/hato-skill/SKILL.md), a coding agent can get independent feedback on its own work, compare findings, and ask the same reviewers to check its fixes. You can run the entire workflow directly from the terminal.
 
 <p align="center">
   <img src="assets/preview.svg" alt="Illustration of a parallel review and follow-up verification" width="100%" />
@@ -28,9 +28,9 @@
 
 ## Features & Highlights
 
-- **Review scope** — Choose pending changes, a branch, a single commit or a plan. Hato uses copy-on-write snapshots where supported and discards reviewer workspaces after the run.
-- **One report** — Read Markdown in the terminal or use `--json` for a structured report containing each reviewer's free-form response, warnings and session ID when available.
-- **Follow-up verification** — Resume selected sessions with `hato verify`. Each session has a configurable soft reminder and a hard limit.
+- **Parallel Multi-Agent Reviews** — Send the same uncommitted changes, branch, commit, or design plan to Codex (`codex`), Antigravity (`agy`), and Claude Code (`claude`) in one command. Each reviews independently. Compare their findings in a single Markdown or JSON report.
+- **Fast Copy-on-Write Snapshots** — Hato captures the project once and gives each reviewer a separate workspace to inspect code and run tests. On supported filesystems, the copies share unchanged data, including local dependencies and build artifacts.
+- **Stateful Fix Verification (`hato verify`)** — Resume the original conversations so reviewers can check their earlier findings against your code changes or revised plan. Code comparisons start from the first reviewed snapshot. Configurable round limits keep automated verification from looping indefinitely.
 
 ## Quick Start
 
