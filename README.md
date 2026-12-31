@@ -30,7 +30,7 @@
 
 - **Parallel Multi-Agent Reviews** — Send the same uncommitted changes, branch, commit, or design plan to Codex (`codex`), Antigravity (`agy`), and Claude Code (`claude`) in one command. Each reviews independently. Compare their findings in a single Markdown or JSON report.
 - **Fast Copy-on-Write Snapshots** — Hato captures the project once and gives each reviewer a separate workspace to inspect code and run tests. On supported filesystems, the copies share unchanged data, including local dependencies and build artifacts.
-- **Stateful Fix Verification (`hato verify`)** — Resume the original conversations so reviewers can check their earlier findings against your code changes or revised plan. Code comparisons start from the first reviewed snapshot. Configurable round limits keep automated verification from looping indefinitely.
+- **Stateful Fix Verification** — Resume the original conversations so reviewers can check their earlier findings against your code changes or revised plan. Code comparisons start from the first reviewed snapshot. Configurable round limits keep automated verification from looping indefinitely.
 
 ## Quick Start
 
