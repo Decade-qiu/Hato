@@ -45,7 +45,6 @@ func (r *Result) readOutput(data []byte) error {
 			return fmt.Errorf("claude %s: %s", res.Subtype, res.Result)
 		}
 		if len(res.Denied) > 0 {
-			r.denied = true
 			r.Warning = fmt.Sprintf("claude denied %d tool action(s), including %q", len(res.Denied), res.Denied[0].Tool)
 		}
 		r.Review = res.Result
@@ -111,7 +110,6 @@ func (r *Result) agyOutput(dec *json.Decoder) error {
 				return fmt.Errorf("agy %s: %s", res.Status, res.Error)
 			}
 			if len(res.Denied) > 0 {
-				r.denied = true
 				r.Warning = fmt.Sprintf("agy denied %d tool action(s), including %q", len(res.Denied), res.Denied[0].Action)
 			}
 			r.Review = res.Response

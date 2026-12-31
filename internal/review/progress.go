@@ -8,8 +8,7 @@ import (
 	"time"
 )
 
-// Only reviewer names cross this channel. Keep all results, including errors
-// and verdicts, together until the last reviewer finishes.
+// Only reviewer names cross this channel. Hold results until all finish.
 func waitForAgents(w io.Writer, command string, agents []string, finished <-chan string) {
 	start := time.Now()
 	ticker := time.NewTicker(30 * time.Second)

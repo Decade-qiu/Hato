@@ -115,26 +115,30 @@ func (b Baseline) VerificationScope(ctx context.Context, dir, state string) (str
 	if err != nil {
 		return "", err
 	}
-	scope := "Verify the fixes in this refreshed working copy. Re-read the current files. The following Git trees compare the original review with the current snapshot, including subsequent commits."
+	scope := "Verify earlier findings against the current checkout. Diffs from the original review include later commits and new files."
 	diff := func(label, before, after string) error {
+		if before == after {
+			scope += "\n" + label + " unchanged."
+			return nil
+		}
 		args := []string{"diff", "--no-ext-diff", "--no-textconv", "--shortstat", before, after, "--"}
 		stat, err := workspace.Git(ctx, dir, args...)
 		if err != nil {
 			return fmt.Errorf("cannot compare with the original review: %w", err)
 		}
-		if before == after {
-			stat = "no change"
-		}
-		scope += fmt.Sprintf("\n%s (%s): run `git diff --no-ext-diff --no-textconv %s %s --`.", label, strings.TrimSpace(stat), before, after)
+		scope += fmt.Sprintf("\n%s (%s) `git diff --no-ext-diff --no-textconv %s %s --`", label, strings.TrimSpace(stat), before, after)
 		return nil
 	}
-	if err := diff("Files on disk including non-ignored new files", b.Files, now.Files); err != nil {
+	if err := diff("Working tree", b.Files, now.Files); err != nil {
 		return "", err
 	}
 	if b.Index != b.Files || now.Index != now.Files {
-		if err := diff("Index (staged contents)", b.Index, now.Index); err != nil {
+		if err := diff("Staged", b.Index, now.Index); err != nil {
 			return "", err
 		}
 	}
-	return scope + "\nInspect both staged and working files where they differ. Check dirty submodules in their own directories. Do not assume unrelated changes are fixes.", nil
+	if _, err := os.Stat(filepath.Join(dir, ".gitmodules")); err == nil {
+		scope += "\nSubmodule working changes are outside these diffs."
+	}
+	return scope, nil
 }

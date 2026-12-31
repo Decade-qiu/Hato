@@ -35,17 +35,35 @@ func (s Selection) Valid() bool {
 	return (s.Model == "" || ValidChoice(s.Model)) && (s.Effort == "" || ValidChoice(s.Effort))
 }
 
+type VerifyLimits struct {
+	Soft int `json:"soft"`
+	Hard int `json:"hard"`
+}
+
+func (l VerifyLimits) Validate() error {
+	if l.Soft < 1 || l.Hard < l.Soft {
+		return errors.New("verify_limits requires 1 <= soft <= hard")
+	}
+	return nil
+}
+
+type Instructions struct {
+	Review string `json:"review"`
+	Verify string `json:"verify"`
+}
+
 type Config struct {
 	Agents       []string             `json:"agents"`
 	JSON         bool                 `json:"json"`
 	Timeout      string               `json:"timeout"`
 	NoSave       bool                 `json:"no_save"`
-	Instructions string               `json:"instructions"`
+	Instructions Instructions         `json:"instructions"`
+	VerifyLimits VerifyLimits         `json:"verify_limits"`
 	Providers    map[string]Selection `json:"providers"`
 }
 
 func Load(path string) (Config, error) {
-	var c Config
+	c := Config{VerifyLimits: VerifyLimits{Soft: 2, Hard: 3}}
 	if path == "" {
 		path = os.Getenv("HATO_CONFIG")
 	}
@@ -71,14 +89,13 @@ func Load(path string) (Config, error) {
 	defer file.Close()
 	dec := json.NewDecoder(file)
 	dec.DisallowUnknownFields()
-	var parsed *Config
+	parsed := &c
 	if err := dec.Decode(&parsed); err != nil {
 		return c, fmt.Errorf("config %s: %w", path, err)
 	}
 	if parsed == nil || dec.Decode(new(any)) != io.EOF {
 		return c, fmt.Errorf("config %s: expected one JSON object", path)
 	}
-	c = *parsed
 	if err := c.validate(); err != nil {
 		return c, fmt.Errorf("config %s: %w", path, err)
 	}
@@ -86,6 +103,9 @@ func Load(path string) (Config, error) {
 }
 
 func (c *Config) validate() error {
+	if err := c.VerifyLimits.Validate(); err != nil {
+		return err
+	}
 	for i, name := range c.Agents {
 		agent := AgentName(name)
 		if agent == "" || slices.Contains(c.Agents[:i], agent) {

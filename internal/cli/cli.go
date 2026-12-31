@@ -27,13 +27,15 @@ func (o *options) applyConfig(c config.Config, set map[string]bool) {
 	if !set["json"] {
 		o.json = c.JSON
 	}
-	if o.Command == "model list" || o.Command == "forget" {
+	o.Guidelines = c.Instructions
+	o.VerifyLimits = c.VerifyLimits
+	switch o.Command {
+	case "model list", "forget", "instructions", "verify-limits":
 		return
 	}
 	if !set["timeout"] && c.Timeout != "" {
 		o.Timeout, _ = time.ParseDuration(c.Timeout)
 	}
-	o.InstructionsPrefix = c.Instructions
 	if o.Command == "verify" {
 		// The original review selects both the CLIs and their model defaults.
 		return
@@ -106,7 +108,7 @@ func parse(args []string) (options, error) {
 				o.Command = "model list"
 				continue
 			}
-		case "review-code", "review-plan", "verify", "forget", "model":
+		case "review-code", "review-plan", "verify", "forget", "model", "instructions", "verify-limits":
 			if o.Command != "" {
 				inputErr = errors.New("choose only one command")
 			}
@@ -144,9 +146,11 @@ func parse(args []string) (options, error) {
 			return o, fmt.Errorf("--%s requires a non-empty value", name)
 		}
 	}
-	if o.Command == "model list" || o.Command == "forget" {
+	switch o.Command {
+	case "model list", "forget", "instructions", "verify-limits":
 		for name := range set {
-			if name == "json" || name == "config" || (o.Command == "model list" && name == "timeout") || (o.Command == "forget" && name == "session-id") {
+			if name == "json" || name == "config" || (o.Command == "model list" && name == "timeout") ||
+				((o.Command == "forget" || o.Command == "verify-limits") && name == "session-id") {
 				continue
 			}
 			return o, fmt.Errorf("--%s is not available for %s", name, o.Command)
@@ -154,6 +158,19 @@ func parse(args []string) (options, error) {
 	}
 	resuming := o.Command == "verify" || o.Command == "forget"
 	switch {
+	case o.Command == "instructions":
+		if len(o.Agents) != 0 || len(o.Sessions) != 0 {
+			return o, errors.New("instructions accepts only --json and --config")
+		}
+		return o, nil
+	case o.Command == "verify-limits":
+		if len(o.Agents) != 0 || len(o.Sessions) > 1 {
+			return o, errors.New("verify-limits accepts at most one session ID")
+		}
+		if len(o.Sessions) == 1 && !session.ValidID.MatchString(o.Sessions[0]) {
+			return o, fmt.Errorf("invalid session ID %q", o.Sessions[0])
+		}
+		return o, nil
 	case !resuming && unknown != "":
 		return o, fmt.Errorf("unknown agent or command %q", unknown)
 	case resuming && len(o.Sessions) == 0:
@@ -161,7 +178,7 @@ func parse(args []string) (options, error) {
 	case resuming && len(o.Agents) != 0 && (len(o.Agents) != 1 || len(o.Sessions) != 1):
 		return o, errors.New("provide session IDs only when selecting multiple reviewers")
 	case !resuming && len(o.Sessions) > 0:
-		return o, errors.New("--session-id requires verify or forget")
+		return o, errors.New("--session-id requires verify, verify-limits or forget")
 	case o.Command == "model":
 		return o, errors.New("use hato model list [AGENT...]")
 	case o.Command == "model list":
@@ -255,6 +272,56 @@ type Report struct {
 	Command string         `json:"command,omitempty"`
 	Results []agent.Result `json:"results,omitempty"`
 	Error   string         `json:"error,omitempty"`
+	*config.Instructions
+	*config.VerifyLimits
+	*SessionUsage
+}
+
+type SessionUsage struct {
+	SessionID string `json:"session_id"`
+	Used      int    `json:"used"`
+	Remaining int    `json:"remaining"`
+}
+
+func (r *Report) readLimits(o options) error {
+	if len(o.Sessions) == 0 {
+		r.VerifyLimits = &o.VerifyLimits
+		return nil
+	}
+	s, _, err := session.Load(o.Sessions, nil)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	if err := s.VerifyLimits.Validate(); err != nil {
+		return err
+	}
+	id := o.Sessions[0]
+	used := s.VerificationUsage()[id]
+	r.VerifyLimits = &s.VerifyLimits
+	r.SessionUsage = &SessionUsage{SessionID: id, Used: used, Remaining: max(0, s.VerifyLimits.Hard-used)}
+	return nil
+}
+
+func (r Report) writeSettings(out io.Writer) error {
+	if r.Instructions != nil {
+		display := func(s string) string {
+			if strings.TrimSpace(s) == "" {
+				return "(not configured)"
+			}
+			return strings.TrimRight(s, "\r\n")
+		}
+		_, err := fmt.Fprintf(out, "## Review\n%s\n\n## Verify\n%s\n", display(r.Review), display(r.Verify))
+		return err
+	}
+	if _, err := fmt.Fprintf(out, "Soft limit: %d\nHard limit: %d\n", r.Soft, r.Hard); err != nil {
+		return err
+	}
+	if r.SessionUsage != nil {
+		_, err := fmt.Fprintf(out, "Session: %s\nUsed: %d\nRemaining: %d\n", r.SessionID, r.Used, r.Remaining)
+		return err
+	}
+	return nil
 }
 
 func Run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer) int {
@@ -273,7 +340,14 @@ func Run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 	code := 2
 	if err == nil {
 		code = 0
-		r.Results, err = review.Run(ctx, o.Request, stderr)
+		switch o.Command {
+		case "instructions":
+			r.Instructions = &o.Guidelines
+		case "verify-limits":
+			err = r.readLimits(o)
+		default:
+			r.Results, err = review.Run(ctx, o.Request, stderr)
+		}
 		if errors.Is(err, config.ErrSelection) {
 			code = 2
 		} else if err != nil {
@@ -282,8 +356,6 @@ func Run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 		for _, item := range r.Results {
 			if !item.OK {
 				code = 1
-			} else if code == 0 && o.Command == "verify" && item.Verdict != "verified" {
-				code = 3
 			}
 		}
 	}
@@ -300,22 +372,23 @@ func Run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
+	} else if r.Instructions != nil || r.VerifyLimits != nil {
+		if err := r.writeSettings(out); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
 	} else {
 		for _, item := range r.Results {
 			if item.SessionID != "" {
 				fmt.Fprintf(stderr, "hato [%s] session %s\n", item.Agent, item.SessionID)
 			}
 			if item.OK {
-				title := item.Agent
-				if item.Verdict != "" {
-					title += " (" + item.Verdict + ")"
-				}
-				fmt.Fprintf(out, "## %s\n\n%s\n\n", title, item.Review)
-				if item.Warning != "" {
-					fmt.Fprintf(stderr, "hato [%s] %s\n", item.Agent, item.Warning)
-				}
+				fmt.Fprintf(out, "## %s\n\n%s\n\n", item.Agent, item.Review)
 			} else {
 				fmt.Fprintf(stderr, "hato [%s] %s\n", item.Agent, item.Error)
+			}
+			if item.Warning != "" {
+				fmt.Fprintf(stderr, "hato [%s] %s\n", item.Agent, item.Warning)
 			}
 		}
 		if o.Command == "forget" && err == nil {

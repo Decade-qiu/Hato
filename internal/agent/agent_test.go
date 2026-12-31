@@ -37,12 +37,11 @@ func TestDenialAcrossWrites(t *testing.T) {
 	}
 }
 
-func TestVerificationVerdict(t *testing.T) {
-	for _, s := range []string{"no final tag", "HATO_VERIFY verified", "evidence\nHATO_VERIFY verified\nmore", "evidence\nHATO_VERIFY unresolved\nHATO_VERIFY verified"} {
-		r := Result{Review: s}
-		r.ReadVerdict()
-		if r.Verdict != "inconclusive" || r.Review != s || r.Warning == "" {
-			t.Fatal(r)
-		}
+func TestVerificationPreservesReviewerText(t *testing.T) {
+	const reply = "Evidence is missing.\nThe retry still fails."
+	r := Result{SessionID: "existing", OK: true, Review: reply}
+	r.CheckVerification("existing")
+	if !r.OK || r.Review != reply || r.Warning != "" {
+		t.Fatal(r)
 	}
 }

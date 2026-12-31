@@ -17,47 +17,39 @@ import (
 )
 
 type Request struct {
-	Command            string
-	Repo               string
-	Base               string
-	Commit             string
-	Plan               string
-	Prompt             string
-	Agents             []string
-	Reuse              []string
-	Sessions           []string
-	Timeout            time.Duration
-	NoSave             bool
-	InstructionsPrefix string
-	Models             config.Overrides
-	Efforts            config.Overrides
-	Providers          map[string]config.Selection
+	Command      string
+	Repo         string
+	Base         string
+	Commit       string
+	Plan         string
+	Prompt       string
+	Agents       []string
+	Reuse        []string
+	Sessions     []string
+	Timeout      time.Duration
+	NoSave       bool
+	Guidelines   config.Instructions
+	VerifyLimits config.VerifyLimits
+	Models       config.Overrides
+	Efforts      config.Overrides
+	Providers    map[string]config.Selection
 }
-
-const reviewOnlyGuidelines = "Review only. Do not edit source files or commit changes. You may run relevant builds and tests. Mention any checks that were blocked."
 
 func (r Request) Instructions(scope string) string {
 	var sections []string
-	prompt := strings.TrimRight(r.Prompt, "\r\n")
-	hasFocus := strings.TrimSpace(prompt) != ""
-	if hasFocus {
-		sections = append(sections, "## Review Focus\n"+prompt)
+	if strings.TrimSpace(r.Prompt) != "" {
+		sections = append(sections, "## Review Focus\n"+strings.TrimRight(r.Prompt, "\r\n"))
 	}
-	target := scope
-	if hasFocus && r.Command != "verify" {
-		target += " Prioritize Review Focus if it narrows the scope or specifies checks."
-	}
-	sections = append(sections, "## Target Scope\n"+target)
-	guidelines := reviewOnlyGuidelines
-	if prefix := strings.TrimRight(r.InstructionsPrefix, "\r\n"); strings.TrimSpace(prefix) != "" {
-		guidelines += "\n\n" + prefix
-	}
-	sections = append(sections, "## General Guidelines\n"+guidelines)
 	if r.Plan != "" {
-		sections = append(sections, "## Plan\n"+strings.TrimRight(r.Plan, "\r\n"))
+		scope += "\n\n" + strings.TrimRight(r.Plan, "\r\n")
 	}
+	sections = append(sections, "## Target Scope\n"+scope)
+	guidelines := r.Guidelines.Review
 	if r.Command == "verify" {
-		sections = append(sections, "## Verification Requirements\n"+agent.VerificationInstructions)
+		guidelines = r.Guidelines.Verify
+	}
+	if strings.TrimSpace(guidelines) != "" {
+		sections = append(sections, "## General Guidelines\n"+strings.TrimRight(guidelines, "\r\n"))
 	}
 	return strings.Join(sections, "\n\n")
 }
@@ -86,6 +78,7 @@ func Run(ctx context.Context, req Request, progress io.Writer) (results []agent.
 		return nil, errors.New("nested Hato reviews are disabled")
 	}
 	var s *session.Review
+	var pending []agent.Result
 	var saveErr error
 	if len(req.Sessions) > 0 {
 		var agents []string
@@ -97,6 +90,10 @@ func Run(ctx context.Context, req Request, progress io.Writer) (results []agent.
 		defer s.Close()
 		if req.Command == "forget" {
 			return nil, s.Forget(req.Sessions)
+		}
+		pending, err = s.NextVerification(req.Sessions)
+		if err != nil {
+			return nil, err
 		}
 		req.Providers, err = config.SelectModels(req.Agents, s.Providers, req.Models, req.Efforts)
 		if err != nil {
@@ -162,7 +159,7 @@ func Run(ctx context.Context, req Request, progress io.Writer) (results []agent.
 	}
 	switch {
 	case req.Command == "verify" && s.Command == "review-plan":
-		scope = "Revised plan provided below, compared against the earlier review in this conversation."
+		scope = "Verify the earlier findings against this revised plan."
 	case req.Command == "verify":
 		scope, err = s.Base.VerificationScope(ctx, first, s.Dir())
 		if err != nil {
@@ -177,11 +174,17 @@ func Run(ctx context.Context, req Request, progress io.Writer) (results []agent.
 		}
 	}
 	prompt := req.Instructions(scope)
+	if req.Command == "verify" {
+		if err := s.StartVerification(prompt, pending); err != nil {
+			return nil, fmt.Errorf("cannot reserve verify round: %w", err)
+		}
+	}
 	results = runAgents(ctx, req, s.Repo, runDir, prompt, progress)
 	if req.Command != "verify" && s.Locked() && saveErr == nil {
+		s.VerifyLimits = req.VerifyLimits
 		saveErr = s.Remember(prompt, results)
 	} else if req.Command == "verify" && s.Locked() {
-		if recordErr := s.RecordRun(req.Command, prompt, results); recordErr != nil {
+		if recordErr := s.FinishVerification(results); recordErr != nil {
 			for i := range results {
 				results[i].Warn("failed to update review record: " + recordErr.Error())
 			}

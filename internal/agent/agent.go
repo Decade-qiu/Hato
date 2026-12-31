@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -57,16 +58,29 @@ func Command(ctx context.Context, agent, prompt, session string, choice config.S
 
 type Result struct {
 	config.Selection
-	SessionID  string `json:"session_id,omitempty"`
-	CanVerify  bool   `json:"can_verify"`
-	Agent      string `json:"agent"`
-	OK         bool   `json:"ok"`
-	Verdict    string `json:"verdict,omitempty"`
-	Review     string `json:"review,omitempty"`
-	Error      string `json:"error,omitempty"`
-	Warning    string `json:"warning,omitempty"`
-	DurationMS int64  `json:"duration_ms"`
-	denied     bool
+	SessionID   string `json:"session_id,omitempty"`
+	CanVerify   bool   `json:"can_verify"`
+	VerifyRound int    `json:"verify_round,omitempty"`
+	VerifyLimit string `json:"verify_limit,omitempty"`
+	Agent       string `json:"agent"`
+	OK          bool   `json:"ok"`
+	Review      string `json:"review,omitempty"`
+	Error       string `json:"error,omitempty"`
+	Warning     string `json:"warning,omitempty"`
+	DurationMS  int64  `json:"duration_ms"`
+}
+
+func (r *Result) Warn(message string) {
+	r.Warning = strings.TrimSpace(r.Warning + "\n" + message)
+}
+
+func (r *Result) CheckVerification(id string) {
+	// Never accept a fresh thread as a verification of a saved one.
+	if r.OK && r.SessionID != id {
+		r.Error = fmt.Sprintf("expected resumed session %q, CLI reported %q", id, r.SessionID)
+		r.OK, r.Review = false, ""
+	}
+	r.SessionID = id
 }
 
 // Drain verbose tool traces even after hitting the capture limit.
@@ -168,8 +182,7 @@ func Invoke(ctx context.Context, agent, src, dir, prompt, session string, choice
 			r.Warning = strings.TrimSpace(diag.buf.String())
 		}
 		if diag.denied {
-			r.denied = true
-			r.Warning = "A command was denied by the execution environment. Check which commands ran."
+			r.Warn("A command was denied by the execution environment. Check which commands ran.")
 		}
 		r.Review = strings.TrimSpace(r.Review)
 		if r.Review == "" {

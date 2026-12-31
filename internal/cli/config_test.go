@@ -29,6 +29,29 @@ func TestCommandTimeoutDefaults(t *testing.T) {
 	}
 }
 
+func TestVerifyLimitConfig(t *testing.T) {
+	stubs(t, nil)
+	path := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "hato", "config.json")
+	for _, tc := range []struct {
+		input string
+		want  config.VerifyLimits
+	}{
+		{"", config.VerifyLimits{Soft: 2, Hard: 3}},
+		{`{"verify_limits":{"hard":5}}`, config.VerifyLimits{Soft: 2, Hard: 5}},
+		{`{"verify_limits":{"soft":1,"hard":1}}`, config.VerifyLimits{Soft: 1, Hard: 1}},
+	} {
+		if tc.input != "" {
+			write(t, path, tc.input)
+		}
+		for _, args := range [][]string{{"review-code", "codex"}, {"verify", "session"}} {
+			o, err := parse(args)
+			if err != nil || o.VerifyLimits != tc.want {
+				t.Fatalf("%v with %s: got %+v, %v", args, tc.input, o.VerifyLimits, err)
+			}
+		}
+	}
+}
+
 func TestConfigDefaultsAndFlagPrecedence(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -36,7 +59,7 @@ func TestConfigDefaultsAndFlagPrecedence(t *testing.T) {
 	t.Setenv("HATO_CONFIG", "")
 	write(t, home+"/.config/hato/config.json", `{
 		"agents":["codex-cli","claude"],"timeout":"18m","json":true,"no_save":true,
-		"instructions":"Include file and line references.",
+		"instructions":{"review":"Include file and line references."},
 		"providers":{"codex":{"model":"code-v1","effort":"high"},"claude":{"model":"opus[1m]"}}
 	}`)
 	o, err := parse([]string{"review-code", "--prompt", "Look for races"})
@@ -49,7 +72,7 @@ func TestConfigDefaultsAndFlagPrecedence(t *testing.T) {
 	prompt := o.Instructions("review")
 	focusIdx := strings.Index(prompt, "## Review Focus\nLook for races")
 	scopeIdx := strings.Index(prompt, "## Target Scope\nreview")
-	guideIdx := strings.Index(prompt, "## General Guidelines\nReview only.")
+	guideIdx := strings.Index(prompt, "## General Guidelines\n")
 	customIdx := strings.Index(prompt, "Include file and line references.")
 	if focusIdx != 0 || scopeIdx <= focusIdx || guideIdx <= scopeIdx || customIdx <= guideIdx {
 		t.Fatal(prompt)
@@ -87,9 +110,9 @@ printf '%s\n' "$@" >"$TRACE/$name.args"
 cat >"$TRACE/$name.input"
 reply="original"
 case "$*" in
-  *"resume cx -"*) reply='checked\nHATO_VERIFY verified' ;;
-  *"--resume cc"*) reply='checked\nHATO_VERIFY verified' ;;
-  *"--conversation ag"*) reply='checked\nHATO_VERIFY verified' ;;
+  *"resume cx -"*) reply='checked' ;;
+  *"--resume cc"*) reply='checked' ;;
+  *"--conversation ag"*) reply='checked' ;;
 esac
 case "$name" in
   codex)
@@ -101,7 +124,7 @@ case "$name" in
 esac`
 	stubs(t, map[string]string{"codex": stub, "claude": stub, "agy": stub})
 	path := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "hato", "config.json")
-	write(t, path, `{"agents":["codex","agy","claude"],"json":true,"instructions":"Always cite lines.",
+	write(t, path, `{"agents":["codex","agy","claude"],"json":true,"instructions":{"review":"Always cite lines.","verify":"Check regressions."},
 		"providers":{"codex":{"model":"test-code","effort":"xhigh"},"agy":{"model":"test-gemini"},"claude":{"model":"opus[1m]","effort":"medium"}}}`)
 	var out, diag bytes.Buffer
 	if code := Run(t.Context(), []string{"review-code", "--prompt", "Focus here.", "--effort", "agy=low"}, nil, &out, &diag); code != 0 || !strings.Contains(diag.String(), "3/3 done") {
@@ -128,12 +151,16 @@ esac`
 	}
 	check(r)
 	input := read(t, trace+"/codex.input")
-	if !strings.HasPrefix(input, "## Review Focus\nFocus here.") || !strings.Contains(input, "## General Guidelines\nReview only.") || !strings.Contains(input, "Always cite lines.") {
+	if !strings.HasPrefix(input, "## Review Focus\nFocus here.") || !strings.HasSuffix(input, "## General Guidelines\nAlways cite lines.") || strings.Contains(input, "Check regressions.") {
 		t.Fatal("missing instructions:", input)
 	}
-	write(t, path, `{"agents":["claude"],"no_save":true,"providers":{"codex":{"model":"unrelated"}}}`)
+	write(t, path, `{"agents":["claude"],"no_save":true,"instructions":{"review":"Review only.","verify":"Recheck the risk."},"providers":{"codex":{"model":"unrelated"}}}`)
 	r = jsonRun(t, 0, "", "verify", "cc", "cx", "ag")
 	check(r)
+	input = read(t, trace+"/codex.input")
+	if !strings.HasSuffix(input, "## General Guidelines\nRecheck the risk.") || strings.Contains(input, "Review only.") || strings.Contains(input, "Always cite lines.") {
+		t.Fatal(input)
+	}
 	jsonRun(t, 2, "", "verify", "cx", "--effort", "claude=high")
 	jsonRun(t, 2, "", "verify", "cx", "ag", "--model", "test-code")
 	want["claude"] = config.Selection{Model: "haiku", Effort: "low"}
@@ -154,7 +181,7 @@ case "$*" in
   *"--model opus --effort medium"*) ;;
   *) exit 2 ;;
 esac
-printf '%s\n' '{"session_id":"saved","result":"Checked.\nHATO_VERIFY verified"}'`})
+printf '%s\n' '{"session_id":"saved","result":"Checked."}'`})
 	write(t, filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "hato", "config.json"),
 		`{"agents":["claude"],"providers":{"claude":{"model":"opus","effort":"medium"}}}`)
 	jsonRun(t, 0, "", "review-code")
@@ -180,6 +207,7 @@ func TestBadConfigAndModelFlags(t *testing.T) {
 	stubs(t, nil)
 	path := filepath.Join(t.TempDir(), "settings.json")
 	for _, contents := range []string{"", "null", "{", "{} {}", `{"agents":["other"]}`, `{"agents":["agy","agy-cli"]}`,
+		`{"verify_limits":{"soft":0}}`, `{"verify_limits":{"hard":-1}}`, `{"verify_limits":{"soft":4,"hard":3}}`,
 		`{"timeout":"never"}`, `{"timeout":"0s"}`, `{"json":"true"}`, `{"providers":{"other":{}}}`,
 		`{"providers":{"codex":{"effrot":"high"}}}`, `{"providers":{"claude":{"model":"--resume"}}}`} {
 		write(t, path, contents)
@@ -207,11 +235,32 @@ func TestBadConfigAndModelFlags(t *testing.T) {
 
 func TestHelpDoesNotRequireConfigOrCLI(t *testing.T) {
 	t.Setenv("HATO_CONFIG", filepath.Join(t.TempDir(), "missing"))
-	for command, want := range map[string]string{"": "model list", "review-code": "--base", "review-plan": "--plan", "verify": "--effort", "forget": "forget ID", "model list": "--timeout"} {
-		var out, diag bytes.Buffer
-		code := Run(t.Context(), append(strings.Fields(command), "-h"), nil, &out, &diag)
-		if code != 0 || diag.Len() != 0 || !strings.Contains(out.String(), want) {
-			t.Fatal(command, code, out.String(), diag.String())
+	t.Setenv("PATH", t.TempDir())
+	for command, want := range map[string][]string{
+		"":              {"review-code", "review-plan", "verify ID", "forget ID", "instructions", "verify-limits", "model list"},
+		"review-code":   {"--base", "--commit HEAD", "--no-save"},
+		"review-plan":   {"[AGENT...] --plan", "[AGENT...] --prompt", "--no-save"},
+		"verify":        {"--session-id", "--plan", "--effort", "verify-limits ID", "can_verify"},
+		"forget":        {"forget ID", "--session-id"},
+		"model":         {"model list", "--timeout"},
+		"model list":    {"--timeout DURATION", "20s"},
+		"instructions":  {"review", "verify"},
+		"verify-limits": {"[ID]", "--session-id", "remaining"},
+	} {
+		for _, flag := range []string{"-h", "--help"} {
+			var out, diag bytes.Buffer
+			code := Run(t.Context(), append(strings.Fields(command), flag), nil, &out, &diag)
+			if code != 0 || diag.Len() != 0 {
+				t.Fatal(command, flag, code, diag.String())
+			}
+			for _, part := range append(want, "--json", "--config") {
+				if !strings.Contains(out.String(), part) {
+					t.Errorf("hato %s %s missing %q", command, flag, part)
+				}
+			}
+			if command == "model list" && strings.Contains(out.String(), "--effort") {
+				t.Error("model list help suggests an unsupported flag")
+			}
 		}
 	}
 }

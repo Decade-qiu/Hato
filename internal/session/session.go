@@ -36,12 +36,13 @@ type RunRecord struct {
 // review.json records the assembled prompts and results for local inspection.
 // The directory name is random and stable, never derived from a session ID.
 type Review struct {
-	Repo      string                      `json:"repo"`
-	Command   string                      `json:"command"`
-	Sessions  map[string]string           `json:"sessions"` // native ID -> CLI
-	Providers map[string]config.Selection `json:"providers,omitempty"`
-	Base      Baseline                    `json:"baseline"`
-	Runs      []RunRecord                 `json:"runs,omitempty"`
+	Repo         string                      `json:"repo"`
+	Command      string                      `json:"command"`
+	Sessions     map[string]string           `json:"sessions"` // native ID -> CLI
+	Providers    map[string]config.Selection `json:"providers,omitempty"`
+	VerifyLimits config.VerifyLimits         `json:"verify_limits"`
+	Base         Baseline                    `json:"baseline"`
+	Runs         []RunRecord                 `json:"runs,omitempty"`
 
 	dir  string
 	lock *os.File
@@ -319,14 +320,4 @@ func (s *Review) Remember(prompt string, results []agent.Result) error {
 	}
 	copy(results, saved)
 	return nil
-}
-
-func (s *Review) RecordRun(command, prompt string, results []agent.Result) error {
-	s.Runs = append(s.Runs, RunRecord{
-		Timestamp: time.Now().Format(time.RFC3339),
-		Command:   command,
-		Prompt:    prompt,
-		Results:   slices.Clone(results),
-	})
-	return s.write()
 }

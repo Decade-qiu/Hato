@@ -4,68 +4,62 @@ import (
 	"strings"
 	"testing"
 
-	"hato/internal/agent"
+	"hato/internal/config"
 )
 
 func TestInstructionsLayout(t *testing.T) {
-	got := Request{
-		Command:            "review-code",
-		Prompt:             "Check retry logic in internal/agent.\n",
-		InstructionsPrefix: "Cite file and line numbers.\n",
-	}.Instructions("Changes introduced by commit abc123.")
-
-	wantOrder := []string{
-		"## Review Focus\nCheck retry logic in internal/agent.",
-		"## Target Scope\nChanges introduced by commit abc123. Prioritize Review Focus if it narrows the scope or specifies checks.",
-		"## General Guidelines\n" + reviewOnlyGuidelines + "\n\nCite file and line numbers.",
-	}
-	last := -1
-	for _, part := range wantOrder {
-		i := strings.Index(got, part)
-		if i <= last {
-			t.Fatalf("section out of order or missing %q in:\n%s", part, got)
-		}
-		last = i
-	}
-	if !strings.HasPrefix(got, "## Review Focus\n") {
-		t.Fatalf("Review Focus should lead prompt:\n%s", got)
+	const scope = "Review the working tree."
+	for _, tc := range []struct {
+		name string
+		req  Request
+		want string
+	}{
+		{
+			"unconfigured",
+			Request{Command: "review-code"},
+			"## Target Scope\n" + scope,
+		},
+		{
+			"focus only",
+			Request{Command: "review-code", Prompt: "Review retries.\r\n"},
+			"## Review Focus\nReview retries.\n\n## Target Scope\n" + scope,
+		},
+		{
+			"all three sections",
+			Request{Command: "review-code", Prompt: "Check retries.", Guidelines: config.Instructions{Review: "Cite lines.\n", Verify: "Focus on fixes."}},
+			"## Review Focus\nCheck retries.\n\n## Target Scope\n" + scope + "\n\n## General Guidelines\nCite lines.",
+		},
+		{
+			"no fallback from review to verify",
+			Request{Command: "verify", Prompt: "  \n", Guidelines: config.Instructions{Review: "Cite lines.", Verify: "\t "}},
+			"## Target Scope\n" + scope,
+		},
+		{
+			"no fallback from verify to review",
+			Request{Command: "review-code", Guidelines: config.Instructions{Verify: "Check the fix."}},
+			"## Target Scope\n" + scope,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.req.Instructions(scope); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
-func TestInstructionsWithoutPrompt(t *testing.T) {
-	got := Request{Command: "review-code"}.Instructions("Staged, unstaged, and untracked changes in this Git working tree.")
-	if strings.Contains(got, "## Review Focus") || strings.Contains(got, "Prioritize Review Focus") {
-		t.Fatalf("unexpected focus section:\n%s", got)
-	}
-	if !strings.HasPrefix(got, "## Target Scope\n") || !strings.Contains(got, "## General Guidelines\n"+reviewOnlyGuidelines) {
-		t.Fatalf("unexpected layout:\n%s", got)
-	}
-}
-
-func TestInstructionsPlanAndVerify(t *testing.T) {
-	got := Request{
-		Command:            "verify",
-		Prompt:             "Recheck rollback step.",
-		Plan:               "Step 1: dual write\nStep 2: switch reads\n",
-		InstructionsPrefix: "Be concise.",
-	}.Instructions("Revised plan provided below, compared against the earlier review in this conversation.")
-
-	if strings.Contains(got, "Prioritize Review Focus") {
-		t.Fatalf("verify must not narrow scope away from prior findings:\n%s", got)
-	}
-	wantOrder := []string{
-		"## Review Focus\nRecheck rollback step.",
-		"## Target Scope\nRevised plan provided below",
-		"## General Guidelines\n" + reviewOnlyGuidelines + "\n\nBe concise.",
-		"## Plan\nStep 1: dual write\nStep 2: switch reads",
-		"## Verification Requirements\n" + agent.VerificationInstructions,
-	}
-	last := -1
-	for _, part := range wantOrder {
-		i := strings.Index(got, part)
-		if i <= last {
-			t.Fatalf("section out of order or missing %q in:\n%s", part, got)
+func TestPlanAndVerifyPreserveInputs(t *testing.T) {
+	focus := strings.Repeat("核对故障恢复。", 100) + "禁止访问生产环境。"
+	plan := strings.Repeat("Revise the plan.\n", 400) + "Final step"
+	guidelines := config.Instructions{Review: "Review constraints.", Verify: "Only check rollback."}
+	for _, tc := range []struct{ command, scope, want string }{
+		{"review-plan", "Review this plan.", guidelines.Review},
+		{"verify", "Verify the revised plan.", guidelines.Verify},
+	} {
+		req := Request{Command: tc.command, Prompt: focus, Plan: plan + "\n", Guidelines: guidelines}
+		want := "## Review Focus\n" + focus + "\n\n## Target Scope\n" + tc.scope + "\n\n" + plan + "\n\n## General Guidelines\n" + tc.want
+		if got := req.Instructions(tc.scope); got != want {
+			t.Fatalf("%s: unexpected assembled prompt", tc.command)
 		}
-		last = i
 	}
 }

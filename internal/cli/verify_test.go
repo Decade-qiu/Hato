@@ -44,7 +44,7 @@ else
     while [ ! -f "$TRACE/$peer.ready" ]; do sleep 0.02; done
   done
   echo contaminated >src/file
-  reply='verified src/file:1\nHATO_VERIFY verified'
+  reply='verified src/file:1'
 fi
 case "$name" in
  codex) echo '{"type":"thread.started","thread_id":"cx-1"}'
@@ -56,7 +56,7 @@ esac`
 	stubs(t, map[string]string{"codex": script, "agy": script, "claude": script})
 	r := jsonRun(t, 0, "", "review-code", "codex,claude,agy", "--repo", root)
 	for _, res := range r.Results {
-		if !res.CanVerify || res.Verdict != "" {
+		if !res.CanVerify {
 			t.Fatal(res)
 		}
 		if _, err := os.Stat(strings.TrimSpace(read(t, trace+"/"+res.Agent+".dir"))); !os.IsNotExist(err) {
@@ -83,7 +83,7 @@ esac`
 	}
 	for i, name := range []string{"agy", "codex", "claude"} {
 		res := r.Results[i]
-		if res.Agent != name || res.Verdict != "verified" || !res.OK || !res.CanVerify || res.Review != "verified src/file:1" {
+		if res.Agent != name || !res.OK || !res.CanVerify || res.Review != "verified src/file:1" {
 			t.Fatal(res)
 		}
 		if _, err := os.Stat(strings.TrimSpace(read(t, trace+"/"+name+".dir"))); !os.IsNotExist(err) {
@@ -140,7 +140,7 @@ tail -1 "$TRACE/trees" | while read from to; do
   test "$(git show "$from:src/file")" = staged
   test "$(git show "$to:src/file")" = staged-fix
 done
-printf '{"session_id":"original","result":"checked %s\\nHATO_VERIFY %s"}\n' "$NEW" "$OUTCOME"
+printf '{"session_id":"original","result":"checked %s"}\n' "$NEW"
 `})
 	jsonRun(t, 0, "", "review-code", "claude", "--repo", root)
 	write(t, root+"/src/file", "staged-fix\n")
@@ -151,19 +151,15 @@ printf '{"session_id":"original","result":"checked %s\\nHATO_VERIFY %s"}\n' "$NE
 	write(t, root+"/odd\nname", "fix")
 	write(t, root+"/deleted", "restored")
 	write(t, root+"/.env", "changed ignored")
-	for _, tc := range []struct {
-		fix, outcome string
-		code         int
-	}{{"partial", "unresolved", 3}, {"complete", "verified", 0}} {
-		write(t, root+"/src/file", tc.fix+"\n")
-		t.Setenv("NEW", tc.fix)
-		t.Setenv("OUTCOME", tc.outcome)
-		r := jsonRun(t, tc.code, "", "verify", "claude", "--session-id", "original", "--repo", root+"/src")
-		if res := r.Results[0]; res.Verdict != tc.outcome || res.SessionID != "original" || !res.OK {
+	for _, fix := range []string{"partial", "complete"} {
+		write(t, root+"/src/file", fix+"\n")
+		t.Setenv("NEW", fix)
+		r := jsonRun(t, 0, "", "verify", "claude", "--session-id", "original", "--repo", root+"/src")
+		if res := r.Results[0]; res.Review != "checked "+fix || res.SessionID != "original" || !res.OK {
 			t.Fatal(r)
 		}
 		diff := read(t, trace+"/changes")
-		for _, expected := range []string{"-working", "+" + tc.fix, "deleted file mode", "+restored"} {
+		for _, expected := range []string{"-working", "+" + fix, "deleted file mode", "+restored"} {
 			if !strings.Contains(diff, expected) || strings.Contains(diff, ".env") {
 				t.Fatalf("wrong diff: %s", diff)
 			}
@@ -189,14 +185,14 @@ fi
 ` + diffCheck + `
 test "$(git show HEAD:src/file)" = committed
 test "$(cat 'new file')" = new
-printf '%s\n' '{"session_id":"historical","result":"needs testing\nHATO_VERIFY inconclusive"}'
+printf '%s\n' '{"session_id":"historical","result":"needs testing"}'
 `})
 			jsonRun(t, 0, "", "review-code", "claude", "--repo", root, tc.flag, tc.ref)
 			write(t, root+"/src/file", "committed\n")
 			gitTest(t, root, "commit", "-qam", "fix")
 			write(t, root+"/src/file", "last-edit\n")
 			t.Setenv("NEW", "last-edit")
-			jsonRun(t, 3, "", "verify", "historical")
+			jsonRun(t, 0, "", "verify", "historical")
 		})
 	}
 }
@@ -213,12 +209,16 @@ if [ -z "${NEW:-}" ]; then
   exit
 fi
 ` + diffCheck + `
-printf '%s\n' '{"session_id":"unborn","result":"checked change\nHATO_VERIFY verified"}'
+printf '%s\n' '{"session_id":"unborn","result":"checked change"}'
 `})
 	jsonRun(t, 0, "", "review-code", "claude", "--repo", root)
 	write(t, root+"/src/file", "fix")
 	t.Setenv("NEW", "fix")
 	jsonRun(t, 0, "", "verify", "unborn")
+	prompt := read(t, filepath.Join(os.Getenv("TRACE"), "input"))
+	if len(prompt) > 500 || strings.Count(prompt, "## ") != 1 || strings.Count(prompt, "git diff ") != 1 || !strings.Contains(prompt, "Staged unchanged") {
+		t.Fatalf("expected one compact working-tree diff, got %d bytes:\n%s", len(prompt), prompt)
+	}
 	if _, err := os.Stat(root + "/.git/index"); !os.IsNotExist(err) {
 		t.Fatal("created an index in source")
 	}
@@ -249,7 +249,7 @@ fi
 input=$(cat)
 echo "$input" | grep -q "new plan"
 echo "$input" | grep -q "check rollback"
-printf '%s\n' '{"session_id":"plan-1","result":"rollback present\nHATO_VERIFY verified"}'
+printf '%s\n' '{"session_id":"plan-1","result":"rollback present"}'
 `})
 		jsonRun(t, 0, "old plan", "review-plan", "claude", "--plan", "-")
 		jsonRun(t, 1, "", "verify", "plan-1")
@@ -298,16 +298,18 @@ func TestVerifyFailureAndRetry(t *testing.T) {
 	root := testRepo(t)
 	stubs(t, map[string]string{"claude": `
 case "${REPLY:-}" in
-  mismatch) printf '%s\n' '{"session_id":"unrelated","result":"checked\nHATO_VERIFY verified"}' ;;
+  mismatch) printf '%s\n' '{"session_id":"unrelated","result":"checked"}' ;;
   missing) echo 'looks good' ;;
   failed) echo 'session expired' >&2; exit 1 ;;
   timeout) sleep 10 ;;
   unsure) echo '{"session_id":"retry","result":"unclear"}' ;;
-  denied) printf '%s\n' '{"session_id":"retry","result":"verified locally\nHATO_VERIFY verified","permission_denials":[{"tool_name":"Bash"}]}' ;;
-  good) printf '%s\n' '{"session_id":"retry","result":"checked\nHATO_VERIFY verified"}' ;;
+  denied) printf '%s\n' '{"session_id":"retry","result":"verified locally","permission_denials":[{"tool_name":"Bash"}]}' ;;
+  good) printf '%s\n' '{"session_id":"retry","result":"checked"}' ;;
   *) echo '{"session_id":"retry","result":"old finding"}' ;;
 esac`, "codex": `echo '{"type":"thread.started","thread_id":"failure"}'
 echo '{"type":"turn.failed","error":{"message":"failed"}}'`})
+	// Exercise all failure modes against one conversation.
+	write(t, filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "hato", "config.json"), `{"verify_limits":{"hard":7}}`)
 	r := jsonRun(t, 1, "", "review-code", "codex", "claude", "--repo", root)
 	if r.Results[0].CanVerify || !r.Results[1].CanVerify {
 		t.Fatal(r)
@@ -321,25 +323,142 @@ echo '{"type":"turn.failed","error":{"message":"failed"}}'`})
 	for _, reply := range []string{"failed", "mismatch", "missing"} {
 		t.Setenv("REPLY", reply)
 		r := jsonRun(t, 1, "", "verify", "retry")
-		if item := r.Results[0]; item.OK || item.Verdict != "" || item.SessionID != "retry" || item.Error == "" {
+		if item := r.Results[0]; item.OK || item.SessionID != "retry" || item.Error == "" {
 			t.Fatal(r)
 		}
 	}
 	t.Setenv("REPLY", "unsure")
-	r = jsonRun(t, 3, "", "verify", "retry")
-	if item := r.Results[0]; !item.OK || item.Review != "unclear" || item.Verdict != "inconclusive" || item.Warning == "" {
+	r = jsonRun(t, 0, "", "verify", "retry")
+	if item := r.Results[0]; !item.OK || item.Review != "unclear" || item.VerifyLimit != "soft" {
 		t.Fatal(r)
 	}
 	t.Setenv("REPLY", "denied")
-	r = jsonRun(t, 3, "", "verify", "retry")
-	if item := r.Results[0]; item.Verdict != "inconclusive" || !strings.Contains(item.Warning, "Bash") {
+	r = jsonRun(t, 0, "", "verify", "retry")
+	if item := r.Results[0]; !strings.Contains(item.Warning, "Bash") {
 		t.Fatal(r)
 	}
 	t.Setenv("REPLY", "good")
 	var out, diag bytes.Buffer
 	code := Run(t.Context(), []string{"verify", "retry"}, nil, &out, &diag)
-	if code != 0 || !strings.Contains(out.String(), "## claude (verified)") || !strings.Contains(diag.String(), "session retry") {
+	if code != 0 || !strings.Contains(out.String(), "## claude\n\nchecked\n") || !strings.Contains(diag.String(), "session retry") ||
+		!strings.Contains(diag.String(), "Hard verify limit reached (7/7)") {
 		t.Fatal(code, out.String(), diag.String())
+	}
+}
+
+func TestVerifyLimitsPerSession(t *testing.T) {
+	root := testRepo(t)
+	trace := filepath.Join(t.TempDir(), "calls")
+	t.Setenv("TRACE", trace)
+	stubs(t, map[string]string{
+		"claude": `echo claude >>"$TRACE"
+printf '%s\n' '{"session_id":"one","result":"still open"}'`,
+		"agy": `echo agy >>"$TRACE"
+printf '%s\n' '{"event":"result","result":{"conversation_id":"two","status":"SUCCESS","response":"checked"}}'`,
+	})
+	jsonRun(t, 0, "", "review-code", "claude", "agy", "--repo", root)
+	// A different config must not reset or lift an existing limit.
+	write(t, filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "hato", "config.json"), `{"verify_limits":{"hard":9}}`)
+	jsonRun(t, 1, "wrong input", "verify", "one", "--plan", "-")
+	first := jsonRun(t, 0, "", "verify", "one").Results[0]
+	if first.VerifyRound != 1 || first.VerifyLimit != "" || !first.CanVerify || first.Warning != "" {
+		t.Fatal(first)
+	}
+	both := jsonRun(t, 0, "", "verify", "two", "one").Results
+	if both[0].VerifyRound != 1 || both[0].VerifyLimit != "" || !both[0].CanVerify ||
+		both[1].VerifyRound != 2 || both[1].VerifyLimit != "soft" || !both[1].CanVerify ||
+		!strings.Contains(both[1].Warning, "critical fixes") || strings.Contains(both[1].Warning, "Stop") {
+		t.Fatal(both)
+	}
+	current := jsonRun(t, 0, "", "verify-limits")
+	one := jsonRun(t, 0, "", "verify-limits", "one")
+	two := jsonRun(t, 0, "", "verify-limits", "--session-id", "two")
+	if current.Hard != 9 || current.SessionUsage != nil || one.Hard != 3 || one.Used != 2 || one.Remaining != 1 ||
+		two.Hard != 3 || two.Used != 1 || two.Remaining != 2 {
+		t.Fatal(current, one, two)
+	}
+	last := jsonRun(t, 0, "", "verify", "one").Results[0]
+	if last.VerifyRound != 3 || last.VerifyLimit != "hard" || last.CanVerify ||
+		!last.OK || last.Review != "still open" {
+		t.Fatal(last)
+	}
+	calls := read(t, trace)
+	exhausted := jsonRun(t, 0, "", "verify-limits", "one")
+	if exhausted.Used != 3 || exhausted.Remaining != 0 {
+		t.Fatal(exhausted)
+	}
+	r := jsonRun(t, 1, "", "verify", "two", "one")
+	if !strings.Contains(r.Error, "hard verify limit") || len(r.Results) != 0 || read(t, trace) != calls {
+		t.Fatal(r)
+	}
+	jsonRun(t, 0, "", "forget", "one")
+	next := jsonRun(t, 0, "", "verify", "two").Results[0]
+	if next.VerifyRound != 2 || next.VerifyLimit != "soft" || next.Warning == "" || !next.CanVerify {
+		t.Fatal(next)
+	}
+}
+
+func TestVerifyLimitsQuery(t *testing.T) {
+	t.Chdir(t.TempDir())
+	stubs(t, nil)
+	defaults := jsonRun(t, 0, "", "verify-limits")
+	if defaults.Command != "verify-limits" || defaults.VerifyLimits == nil || defaults.Soft != 2 || defaults.Hard != 3 ||
+		defaults.SessionUsage != nil || defaults.Instructions != nil {
+		t.Fatal(defaults)
+	}
+	if entries, err := os.ReadDir(os.Getenv("HATO_STATE_DIR")); err != nil || len(entries) > 0 {
+		t.Fatal(entries, err)
+	}
+	for _, args := range [][]string{{"x", "y"}, {"codex"}, {"--session-id", "../bad"}, {"--repo", "."}, {"--timeout", "1s"}, {"--prompt", "-"}} {
+		if r := jsonRun(t, 2, "", append([]string{"verify-limits"}, args...)...); r.Error == "" {
+			t.Fatal(args, r)
+		}
+	}
+	if r := jsonRun(t, 1, "", "verify-limits", "unknown"); r.Error == "" || r.VerifyLimits != nil {
+		t.Fatal(r)
+	}
+}
+
+func TestSoftReminderSpansRounds(t *testing.T) {
+	t.Chdir(t.TempDir())
+	stubs(t, map[string]string{"claude": `echo '{"session_id":"saved","result":"review text"}'`})
+	path := filepath.Join(t.TempDir(), "settings.json")
+	write(t, path, `{"verify_limits":{"soft":1,"hard":4},"agents":["claude"]}`)
+	jsonRun(t, 0, "plan", "review-plan", "--plan", "-", "--config", path)
+	for n := 0; n < 3; n++ {
+		usage := jsonRun(t, 0, "", "verify-limits", "saved")
+		if usage.SessionID != "saved" || usage.Soft != 1 || usage.Hard != 4 || usage.Used != n || usage.Remaining != 4-n {
+			t.Fatal(usage)
+		}
+		res := jsonRun(t, 0, "revision", "verify", "saved", "--plan", "-").Results[0]
+		if res.VerifyRound != n+1 || res.VerifyLimit != "soft" || !res.CanVerify {
+			t.Fatal(res)
+		}
+	}
+	var out, diag bytes.Buffer
+	code := Run(t.Context(), []string{"verify-limits", "saved", "--json=false"}, nil, &out, &diag)
+	if code != 0 || diag.Len() > 0 || out.String() != "Soft limit: 1\nHard limit: 4\nSession: saved\nUsed: 3\nRemaining: 1\n" {
+		t.Fatal(code, out.String(), diag.String())
+	}
+}
+
+func TestVerifyPlanFailureAtLimit(t *testing.T) {
+	t.Chdir(t.TempDir())
+	stubs(t, map[string]string{"claude": `
+case "$*" in
+  *"--resume plan"*) echo 'offline' >&2; exit 1 ;;
+  *) echo '{"session_id":"plan","result":"missing fallback"}' ;;
+esac`})
+	write(t, filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "hato", "config.json"), `{"verify_limits":{"soft":1,"hard":1}}`)
+	jsonRun(t, 0, "plan", "review-plan", "claude", "--plan", "-")
+	var out, diag bytes.Buffer
+	code := Run(t.Context(), []string{"verify", "plan", "--plan", "-"}, strings.NewReader("revision"), &out, &diag)
+	if code != 1 || !strings.Contains(diag.String(), "offline") || !strings.Contains(diag.String(), "Hard verify limit reached (1/1)") {
+		t.Fatal(code, diag.String())
+	}
+	r := jsonRun(t, 1, "new revision", "verify", "plan", "--plan", "-")
+	if !strings.Contains(r.Error, "hard verify limit") || len(r.Results) != 0 {
+		t.Fatal(r)
 	}
 }
 
@@ -349,7 +468,7 @@ func TestVerificationStateLifecycle(t *testing.T) {
 	stubs(t, map[string]string{
 		"claude": `
 case "$*" in
-  *"--resume first"*) printf '%s\n' '{"session_id":"first","result":"verified output\nHATO_VERIFY verified"}' ;;
+  *"--resume first"*) printf '%s\n' '{"session_id":"first","result":"verified output"}' ;;
   *) echo '{"session_id":"first","result":"private output"}' ;;
 esac`,
 		"agy": `echo '{"event":"result","result":{"status":"SUCCESS","response":"private output","conversation_id":"second"}}'`,
@@ -397,7 +516,7 @@ esac`,
 		t.Fatal(err)
 	}
 	if len(saved.Runs) != 2 || saved.Runs[1].Command != "verify" || !strings.Contains(saved.Runs[1].Prompt, "follow-up check") ||
-		len(saved.Runs[1].Results) != 1 || saved.Runs[1].Results[0].Review != "verified output" || saved.Runs[1].Results[0].Verdict != "verified" {
+		len(saved.Runs[1].Results) != 1 || saved.Runs[1].Results[0].Review != "verified output" {
 		t.Fatalf("verify run not recorded: %+v", saved.Runs)
 	}
 	lock, err := session.Lock(state)
@@ -469,13 +588,13 @@ case "$*" in
   *"resume denied"*)
     echo "Command denied by sandbox" >&2
     cat >&2
-    printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"Checked the fix.\nHATO_VERIFY verified"}}' ;;
+    printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"Checked the fix."}}' ;;
   *) echo '{"type":"item.completed","item":{"type":"agent_message","text":"Original finding"}}' ;;
 esac
 echo '{"type":"turn.completed"}'`})
 	jsonRun(t, 0, "", "review-code", "codex", "--repo", root)
-	r := jsonRun(t, 3, strings.Repeat("more diagnostics\n", 2000), "verify", "denied", "--prompt", "-")
-	if item := r.Results[0]; !item.OK || item.Verdict != "inconclusive" || !strings.Contains(item.Warning, "denied") {
+	r := jsonRun(t, 0, strings.Repeat("more diagnostics\n", 2000), "verify", "denied", "--prompt", "-")
+	if item := r.Results[0]; !item.OK || !strings.Contains(item.Warning, "denied") {
 		t.Fatal(item)
 	}
 }
